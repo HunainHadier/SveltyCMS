@@ -10,97 +10,98 @@
  * - Cleanup
  */
 
-import { createLivePreviewListener } from "@src/utils/use-live-preview";
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { createLivePreviewListener } from '@src/utils/use-live-preview';
 
-describe("LivePreview Utility", () => {
-  let mockOnUpdate: any;
+describe('LivePreview Utility', () => {
+	let mockOnUpdate: any;
+	let addEventListenerSpy: any;
+	let removeEventListenerSpy: any;
+	let postMessageSpy: any;
 
-  beforeEach(() => {
-    mockOnUpdate = mock(() => {});
+	beforeEach(() => {
+		mockOnUpdate = mock(() => {});
 
-    // Spy/Mock individual properties instead of replacing window
-    (window as any).addEventListener = mock((_event, _cb) => {});
-    (window as any).removeEventListener = mock((_event, _cb) => {});
+		// Mock global window objects
+		addEventListenerSpy = mock((_event, _cb) => {});
+		removeEventListenerSpy = mock((_event, _cb) => {});
+		postMessageSpy = mock((_msg, _origin) => {});
 
-    // window.parent is often readonly, but we try to mock postMessage on it
-    const mockPostMessage = mock((_msg, _origin) => {});
+		(globalThis as any).window = {
+			addEventListener: addEventListenerSpy,
+			removeEventListener: removeEventListenerSpy,
+			parent: {
+				postMessage: postMessageSpy
+			}
+		};
+		// Set parent !== window to trigger init message
+		(globalThis as any).window.parent.window = {};
+	});
 
-    // If window.parent is window (which it is in Bun), we mock window.postMessage
-    (window as any).postMessage = mockPostMessage;
-  });
+	it('should register a message listener and signal readiness', () => {
+		const { destroy } = createLivePreviewListener({ onUpdate: mockOnUpdate });
 
-  it("should register a message listener and signal readiness", () => {
-    // Mock window.parent to be different from window to trigger the init message
-    const originalParentObj = window.parent;
-    const mockPostMessage = mock();
-    Object.defineProperty(window, "parent", {
-      value: { postMessage: mockPostMessage },
-      configurable: true,
-    });
+		expect(addEventListenerSpy).toHaveBeenCalledWith('message', expect.any(Function));
+		expect(postMessageSpy).toHaveBeenCalledWith({ type: 'svelty:init' }, '*');
 
-    const { destroy } = createLivePreviewListener({ onUpdate: mockOnUpdate });
+		destroy();
+		expect(removeEventListenerSpy).toHaveBeenCalledWith('message', expect.any(Function));
+	});
 
-    expect(window.addEventListener).toHaveBeenCalledWith("message", expect.any(Function));
-    expect(mockPostMessage).toHaveBeenCalledWith({ type: "svelty:init" }, "*");
+	it('should call onUpdate when a valid message is received', () => {
+		let messageHandler: any;
+		addEventListenerSpy = mock((event, cb) => {
+			if (event === 'message') {
+				messageHandler = cb;
+			}
+		});
+		(globalThis as any).window.addEventListener = addEventListenerSpy;
 
-    destroy();
-    expect(window.removeEventListener).toHaveBeenCalledWith("message", expect.any(Function));
+		createLivePreviewListener({ onUpdate: mockOnUpdate });
 
-    // Restore
-    Object.defineProperty(window, "parent", {
-      value: originalParentObj,
-      configurable: true,
-    });
-  });
+		// Simulate valid message
+		const mockEvent = {
+			data: {
+				type: 'svelty:update',
+				data: { title: 'New Title' }
+			},
+			origin: 'http://localhost:5173'
+		};
 
-  it("should call onUpdate when a valid message is received", () => {
-    let messageHandler: any;
-    (window as any).addEventListener = mock((event, cb) => {
-      if (event === "message") {
-        messageHandler = cb;
-      }
-    });
+		messageHandler(mockEvent);
+		expect(mockOnUpdate).toHaveBeenCalledWith({ title: 'New Title' });
+	});
 
-    createLivePreviewListener({ onUpdate: mockOnUpdate });
+	it('should validate origin if specified', () => {
+		let messageHandler: any;
+		addEventListenerSpy = mock((event, cb) => {
+			if (event === 'message') {
+				messageHandler = cb;
+			}
+		});
+		(globalThis as any).window.addEventListener = addEventListenerSpy;
 
-    // Simulate valid message
-    const mockEvent = {
-      data: {
-        type: "svelty:update",
-        data: { title: "New Title" },
-      },
-      origin: "http://localhost:5173",
-    };
+		createLivePreviewListener({
+			onUpdate: mockOnUpdate,
+			origin: 'https://trusted.com'
+		});
 
-    messageHandler(mockEvent);
-    expect(mockOnUpdate).toHaveBeenCalledWith({ title: "New Title" });
-  });
+		// Simulate message from untrusted origin
+		messageHandler({
+			data: { type: 'svelty:update', data: {} },
+			origin: 'https://evil.com'
+		});
+		expect(mockOnUpdate).not.toHaveBeenCalled();
 
-  it("should validate origin if specified", () => {
-    let messageHandler: any;
-    (window as any).addEventListener = mock((event, cb) => {
-      if (event === "message") {
-        messageHandler = cb;
-      }
-    });
+		// Simulate message from trusted origin
+		messageHandler({
+			data: { type: 'svelty:update', data: { ok: true } },
+			origin: 'https://trusted.com'
+		});
+		expect(mockOnUpdate).toHaveBeenCalledWith({ ok: true });
+	});
 
-    createLivePreviewListener({
-      onUpdate: mockOnUpdate,
-      origin: "https://trusted.com",
-    });
-
-    // Simulate message from untrusted origin
-    messageHandler({
-      data: { type: "svelty:update", data: {} },
-      origin: "https://evil.com",
-    });
-    expect(mockOnUpdate).not.toHaveBeenCalled();
-
-    // Simulate message from trusted origin
-    messageHandler({
-      data: { type: "svelty:update", data: { ok: true } },
-      origin: "https://trusted.com",
-    });
-    expect(mockOnUpdate).toHaveBeenCalledWith({ ok: true });
-  });
+	afterEach(() => {
+		delete (globalThis as any).window;
+	});
 });

@@ -3,144 +3,139 @@
  * @description Dynamic GraphQL schema and resolver generation for media.
  */
 
-import type { User } from "@src/databases/auth/types";
-import type { DatabaseAdapter, DatabaseId } from "@src/databases/db-interface";
-import { getPrivateSettingSync } from "@src/services/settings-service";
-import { logger } from "@utils/logger.server";
+import type { User } from '@src/databases/auth/types';
+import type { BaseEntity, DatabaseAdapter } from '@src/databases/db-interface';
+import { getPrivateSettingSync } from '@src/services/settings-service';
+import { logger } from '@utils/logger.server';
 
-// Registers media schemas dynamically using a DRY approach.
+// Registers media schemas dynamically.
 export function mediaTypeDefs() {
-  const mediaTypes = ["MediaImage", "MediaDocument", "MediaAudio", "MediaVideo", "MediaRemote"];
+	return `
+        type MediaImage {
+            _id: String
+            url: String
+            createdAt: String
+            updatedAt: String
+        }
 
-  const commonFields = `
-    _id: String
-    url: String
-    createdAt: String
-    updatedAt: String
-  `;
+        type MediaDocument {
+            _id: String
+            url: String
+            createdAt: String
+            updatedAt: String
+        }
 
-  return mediaTypes.map((type) => `type ${type} { ${commonFields} }`).join("\n\n");
+        type MediaAudio {
+            _id: String
+            url: String
+            createdAt: String
+            updatedAt: String
+        }
+
+        type MediaVideo {
+            _id: String
+            url: String
+            createdAt: String
+            updatedAt: String
+        }
+
+        type MediaRemote {
+            _id: String
+            url: String
+            createdAt: String
+            updatedAt: String
+        }
+    `;
 }
 
 interface PaginationArgs {
-  pagination: {
-    page: number;
-    limit: number;
-  };
+	pagination: {
+		page: number;
+		limit: number;
+	};
 }
 
 interface GraphQLContext {
-  tenantId?: string | null;
-  bypassTenantIsolation?: boolean;
-  user?: User;
+	tenantId?: string | null;
+	user?: User;
 }
 
 type MediaResolverParent = unknown;
 
-/**
- * Filter definitions for specific media types.
- * Optimized to use database-level regex filters.
- */
-const MEDIA_FILTERS = {
-  images: { mimeType: { $regex: "^image/" } },
-  documents: {
-    mimeType: {
-      $regex: "^(application/(pdf|msword|vnd\\.(openxmlformats|oasis|ms-)|zip|x-rar)|text/)",
-    },
-  },
-  audio: { mimeType: { $regex: "^audio/" } },
-  videos: { mimeType: { $regex: "^video/" } },
-  remote: { url: { $regex: "^(https?://|data:)" } }, // Applies to URL, not mimeType
+interface MediaEntity extends BaseEntity {
+	tenantId?: string | null;
+	url?: string;
+}
+
+// MIME type patterns for media type filtering
+const MIME_PATTERNS = {
+	images: /^image\//,
+	documents: /^(application\/(pdf|msword|vnd\.(openxmlformats|oasis|ms-)|zip|x-rar)|text\/)/,
+	audio: /^audio\//,
+	videos: /^video\//,
+	remote: /^(https?:\/\/|data:)/ // Remote URLs or data URIs
 };
 
 // Builds resolvers for querying media data with pagination support.
 export function mediaResolvers(dbAdapter: DatabaseAdapter) {
-  if (!dbAdapter) {
-    throw new Error("Database adapter is not initialized");
-  }
+	if (!dbAdapter) {
+		throw new Error('Database adapter is not initialized');
+	}
 
-  const fetchMedia = async (
-    filterOverride: Record<string, any>,
-    pagination: { page?: number; limit?: number } | undefined,
-    context: GraphQLContext,
-  ) => {
-    if (!context.user) {
-      throw new Error("Authentication required");
-    }
+	const fetchMediaByType = async (mimePattern: RegExp | null, pagination: { page?: number; limit?: number } | undefined, context: GraphQLContext) => {
+		if (!context.user) {
+			throw new Error('Authentication required');
+		}
 
-    const { page = 1, limit = 50 } = pagination || {};
-    const isMultiTenant = getPrivateSettingSync("MULTI_TENANT");
+		const { page = 1, limit = 50 } = pagination || {};
 
-    try {
-      // Strict boundary bypass check
-      if (isMultiTenant) {
-        const userTenant = context.user.tenantId;
-        if (userTenant && userTenant !== context.tenantId) {
-          if (!context.bypassTenantIsolation) {
-            throw new Error("Forbidden: Tenant isolation mismatch");
-          }
+		try {
+			// Build filter for multi-tenant and media type
+			const filter: Record<string, unknown> = {};
+			if (getPrivateSettingSync('MULTI_TENANT') && context.tenantId) {
+				filter.tenantId = context.tenantId;
+			}
 
-          // Fire-and-forget audit log, but track failures
-          import("@src/services/audit-log-service")
-            .then((module) => {
-              module.auditLogService.logEvent({
-                action: "security_bypass",
-                actorId: (context.user?._id || "system") as DatabaseId,
-                eventType: module.AuditEventType.UNAUTHORIZED_ACCESS,
-                severity: "medium",
-                result: "success",
-                details: {
-                  description: "Global admin bypassed tenant isolation in GraphQL Media",
-                  targetTenant: context.tenantId || "",
-                  userTenant: userTenant || "",
-                },
-                tenantId: (context.tenantId as DatabaseId) || null,
-              });
-            })
-            .catch((err) => {
-              logger.error("Failed to write audit log for tenant bypass", { error: err });
-            });
-        }
-      }
+			// Use crud.findMany to query media collection
+			const result = await dbAdapter.crud.findMany('media', filter, {
+				limit,
+				offset: (page - 1) * limit,
+				sort: { createdAt: 'desc' }
+			});
 
-      // Build base filter
-      const filter: Record<string, any> = { ...filterOverride };
+			if (!result.success) {
+				throw new Error(result.error?.message || 'Query failed');
+			}
 
-      if (isMultiTenant && context.tenantId) {
-        filter.tenantId = context.tenantId;
-      }
+			// Filter by MIME type pattern if specified
+			let data = result.data || [];
+			if (mimePattern) {
+				data = data.filter((item: MediaEntity) => {
+					const mimeType = (item as MediaEntity & { mimeType?: string }).mimeType;
+					return mimeType && mimePattern.test(mimeType);
+				});
+			}
 
-      // Use crud.findMany to query media collection
-      const result = await dbAdapter.crud.findMany("media", filter, {
-        limit,
-        offset: (page - 1) * limit,
-        sort: { createdAt: "desc" },
-      });
+			return data;
+		} catch (error) {
+			logger.error('Error fetching media:', {
+				error: error instanceof Error ? error.message : String(error),
+				tenantId: context.tenantId
+			});
+			throw new Error('Failed to fetch media');
+		}
+	};
 
-      if (!result.success) {
-        throw new Error(result.error?.message || "Query failed");
-      }
-
-      return result.data || [];
-    } catch (error) {
-      logger.error("Error fetching media:", {
-        error: error instanceof Error ? error.message : String(error),
-        tenantId: context.tenantId,
-      });
-      throw new Error("Failed to fetch media");
-    }
-  };
-
-  return {
-    mediaImages: (_: MediaResolverParent, args: PaginationArgs, context: GraphQLContext) =>
-      fetchMedia(MEDIA_FILTERS.images, args.pagination, context),
-    mediaDocuments: (_: MediaResolverParent, args: PaginationArgs, context: GraphQLContext) =>
-      fetchMedia(MEDIA_FILTERS.documents, args.pagination, context),
-    mediaAudio: (_: MediaResolverParent, args: PaginationArgs, context: GraphQLContext) =>
-      fetchMedia(MEDIA_FILTERS.audio, args.pagination, context),
-    mediaVideos: (_: MediaResolverParent, args: PaginationArgs, context: GraphQLContext) =>
-      fetchMedia(MEDIA_FILTERS.videos, args.pagination, context),
-    mediaRemote: (_: MediaResolverParent, args: PaginationArgs, context: GraphQLContext) =>
-      fetchMedia(MEDIA_FILTERS.remote, args.pagination, context),
-  };
+	return {
+		mediaImages: async (_: MediaResolverParent, args: PaginationArgs, context: GraphQLContext) =>
+			await fetchMediaByType(MIME_PATTERNS.images, args.pagination, context),
+		mediaDocuments: async (_: MediaResolverParent, args: PaginationArgs, context: GraphQLContext) =>
+			await fetchMediaByType(MIME_PATTERNS.documents, args.pagination, context),
+		mediaAudio: async (_: MediaResolverParent, args: PaginationArgs, context: GraphQLContext) =>
+			await fetchMediaByType(MIME_PATTERNS.audio, args.pagination, context),
+		mediaVideos: async (_: MediaResolverParent, args: PaginationArgs, context: GraphQLContext) =>
+			await fetchMediaByType(MIME_PATTERNS.videos, args.pagination, context),
+		mediaRemote: async (_: MediaResolverParent, args: PaginationArgs, context: GraphQLContext) =>
+			await fetchMediaByType(null, args.pagination, context) // Remote media doesn't have standard MIME types
+	};
 }

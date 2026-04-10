@@ -1,4 +1,4 @@
-<!--
+<!-- 
 @file src/widgets/core/MediaUpload/Display.svelte
 @component
 **Media Upload Display Widget Component**
@@ -15,47 +15,61 @@ Renders selected media files as thumbnails for display purposes.
 - **Svelte 5 Runes**: Uses `$state` and `$effect` for reactive state management.
 - **Utility-Driven Styling**: All styling is done using Tailwind CSS utility classes.
 - **Semantic Colors**: Uses theme-defined semantic colors for borders and backgrounds.
+- **URL Normalization**: Properly handles `/files/` prefix to avoid broken URLs.
 -->
 <script lang="ts">
-import type { MediaFile } from "./types";
+	import type { MediaFile } from './types';
 
-const { value }: { value: string | string[] | null | undefined } = $props();
+	const { value }: { value: string | string[] | null | undefined } = $props();
 
-// Local state for the resolved file(s).
-let files: MediaFile[] = $state([]);
+	// Local state for the resolved file(s).
+	let files: MediaFile[] = $state([]);
 
-// Fetch media data when the value prop changes.
-$effect(() => {
-	const ids = Array.isArray(value) ? value : value ? [value] : [];
-	if (ids.length > 0) {
-		const fetchAll = async () => {
-			const results: MediaFile[] = [];
-			for (const id of ids) {
-				try {
-					const response = await fetch(`/api/media/${id}`);
-					if (response.ok) {
-						const found = await response.json();
-						results.push({
-							_id: found._id,
-							name: found.filename,
-							type: found.mimeType,
-							size: found.size,
-							url: found.url,
-							thumbnailUrl: found.thumbnails?.sm?.url || found.url,
-							aiTags: found.metadata?.aiTags || [],
-						} as any);
-					}
-				} catch (e) {
-					console.error(`Failed to fetch media ${id}`, e);
-				}
-			}
-			files = results;
-		};
-		fetchAll();
-	} else {
-		files = [];
+	// Normalize path to ensure consistent `/files/` prefix
+	function normalizePath(p: string | undefined | null): string {
+		if (!p) return '';
+		// If already normalized with /files/, return as-is
+		if (p.startsWith('/files/')) return p;
+		// If it's an absolute URL, return as-is
+		if (p.startsWith('http://') || p.startsWith('https://')) return p;
+		// Remove any existing prefix and normalize
+		let path = p.replace(/^mediaFolder\//, '').replace(/^files\//, '');
+		path = path.replace(/^\/+/, '');
+		return `/files/${path}`;
 	}
-});
+
+	// Fetch media data when the value prop changes.
+	$effect(() => {
+		const ids = Array.isArray(value) ? value : value ? [value] : [];
+		if (ids.length > 0) {
+			const fetchAll = async () => {
+				const results: MediaFile[] = [];
+				for (const id of ids) {
+					try {
+						const response = await fetch(`/api/media/${id}`);
+						if (response.ok) {
+							const found = await response.json();
+							results.push({
+								_id: found._id,
+								name: found.filename,
+								type: found.mimeType,
+								size: found.size,
+								url: normalizePath(found.path || found.url),
+								thumbnailUrl: normalizePath(found.thumbnails?.sm?.url) || normalizePath(found.thumbnails?.md?.url) || normalizePath(found.path || found.url),
+								aiTags: found.metadata?.aiTags || []
+							} as any);
+						}
+					} catch (e) {
+						console.error(`Failed to fetch media ${id}`, e);
+					}
+				}
+				files = results;
+			};
+			fetchAll();
+		} else {
+			files = [];
+		}
+	});
 </script>
 
 <div class="flex items-center justify-center gap-1 p-0.5">

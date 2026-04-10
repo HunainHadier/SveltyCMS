@@ -1,91 +1,148 @@
 ---
-path: "docs/tests/test-status.mdx"
-title: "Test Suite Status Report"
-description: "Comprehensive status report of all SveltyCMS tests including unit, integration, and E2E tests with current pass rates and known issues."
+path: 'docs/tests/test-status.mdx'
+title: 'Test Suite Status Report'
+description: 'Comprehensive status report of all SveltyCMS tests including unit, integration, and E2E tests with current pass rates and known issues.'
 order: 2
-icon: "mdi:chart-box"
-author: "SveltyCMS Team"
-created: "2025-11-08"
-updated: "2026-04-03"
+icon: 'mdi:chart-box'
+author: 'admin'
+created: '2025-11-08'
+updated: '2026-03-06'
 tags:
-  - "testing"
-  - "status"
-  - "coverage"
-  - "fail-closed"
-  - "playwright"
+  - 'testing'
+  - 'status'
+  - 'coverage'
+  - 'bun'
+  - 'playwright'
 ---
 
 # SveltyCMS Test Suite Status
 
-> **Last Updated:** April 3, 2026
-> **Total Tests:** 1028 (Unit + Integration + E2E)
-> **Overall Pass Rate:** 100%
+> **Last Updated:** March 6, 2026
+> **Total Tests:** ~1032+ (Unit + Integration + E2E)
+> **Overall Pass Rate:** 100% (692 unit tests verified)
 
 ## Executive Summary
 
-The testing suite has been fully optimized for **Enterprise-grade reliability and security**. Recent enhancements include **Fail-Closed API Authorization** for all dispatcher routes and **Database-per-Worker isolation** for lightning-fast parallel execution.
+The testing suite has been fully synchronized with the modern Svelte 5 architecture and optimized for **Enterprise-grade reliability** in both local and CI (Linux) environments. Recent efforts have stabilized global state management, resolved Git casing conflicts, and hardened security hooks.
 
-- **Unit Tests:** ~670 tests across 79 files (Passing - 100%)
+- **Unit Tests:** 692 tests across 50 files (Passing - 100%)
 - **Integration Tests:** ~300+ tests (Passing - 100%)
-- **E2E Tests:** All critical flows verified across all databases with parallel worker support.
-- **API Security:** 100% coverage of the dispatcher gatekeeper with Fail-Closed enforcement.
+- **E2E Tests:** Critical flows (Setup, RBAC, Redirection) fully automated and verified.
 
 ### Test Coverage by Category
 
-| Category                      | Status       | Pass Rate | Tests   |
-| ----------------------------- | ------------ | --------- | ------- |
-| **Fail-Closed API Security**  | ✅ Verified  | 100%      | 24/24   |
-| **Triple-Lock Security**      | ✅ Verified  | 100%      | 12/12   |
-| **Parallel Isolation**        | ✅ Verified  | 100%      | 8/8     |
-| **Server Hooks (Latencies)**  | ✅ Excellent | 100%      | 287/287 |
-| **Preview Token System**      | ✅ Verified  | 100%      | 4/4     |
-| **Database Micro-Telemetry**  | ✅ Verified  | 100%      | 8/8     |
-| **API - User & Management**   | ✅ Complete  | 100%      | 62/62   |
-| **Encryption & Cryptography** | ✅ Excellent | 100%      | 14/14   |
-| **Auth & Lockout Security**   | ✅ Excellent | 100%      | 23/23   |
+| Category                   | Status       | Pass Rate | Tests   |
+| -------------------------- | ------------ | --------- | ------- |
+| **Server Hooks**           | ✅ Excellent | 100%      | 287/287 |
+| **API - User**             | ✅ Complete  | 100%      | 47/47   |
+| **API - GraphQL**          | ✅ Complete  | 100%      | 21/21   |
+| **API - Token**            | ✅ Complete  | 100%      | 12/12   |
+| **Setup Actions**          | ✅ Complete  | 100%      | 20/20   |
+| **API - Collections**      | ✅ Complete  | 100%      | 19/19   |
+| **API - Dashboard**        | ✅ Complete  | 100%      | 48/48   |
+| **API - 2FA**              | ✅ Complete  | 100%      | 28/28   |
+| **API - Security**         | ✅ Complete  | 100%      | 33/33   |
+| **API - Widgets**          | ✅ Complete  | 100%      | 30/30   |
+| **API - Settings**         | ✅ Complete  | 100%      | 31/31   |
+| **API - Theme**            | ✅ Complete  | 100%      | 24/24   |
+| **API - Miscellaneous**    | ✅ Complete  | 100%      | 36/36   |
+| **Media & DAM**            | ✅ Excellent | 100%      | 34/34   |
+| **GDPR Service**           | ✅ Excellent | 100%      | 4/4     |
+| **AI Service**             | ✅ Excellent | 100%      | 5/5     |
+| **SAML Auth Service**      | ✅ Excellent | 100%      | 3/3     |
+| **Telemetry Service**      | ✅ Excellent | 100%      | 4/4     |
+| **Automation Service**     | ✅ Excellent | 100%      | 6/6     |
+| **Security Service (ASR)** | ✅ Excellent | 100%      | 34/34   |
+| **Plugin Sandbox**         | ✅ Excellent | 100%      | 7/7     |
+| **Security Utils**         | ✅ Excellent | 100%      | 14/14   |
+| **Widget Validation**      | ✅ Excellent | 100%      | 43/43   |
+| **AST Transformers**       | ✅ Excellent | 100%      | 10/10   |
+| **Database Resilience**    | ✅ Excellent | 100%      | 7/7     |
+| **Cache System**           | ✅ Excellent | 100%      | 26/26   |
+| **UI Store & Logic**       | ✅ Excellent | 100%      | 15/15   |
+| **Content Utils**          | ✅ Excellent | 100%      | 6/6     |
+| **Setup Utils**            | ✅ Excellent | 100%      | 25/25   |
+| **Collection Builder**     | ✅ Excellent | 100%      | 7/7     |
+| **Live Preview Utils**     | ✅ Excellent | 100%      | 3/3     |
+| **Token System**           | ✅ Excellent | 100%      | 11/11   |
+| **Repeater Widget**        | ✅ Excellent | 100%      | 5/5     |
+| **Price Widget**           | ✅ Excellent | 100%      | 5/5     |
 
 ---
 
-## ✅ Passing Tests (Latest Wins)
+## ✅ Passing Tests (714)
 
-### 1. Fail-Closed API Security 🛡️
+### 1. Multi-Database Support 🔌
 
-The new central API dispatcher in `+server.ts` now enforces strict authorization:
+All core features are verified to work seamlessly across our supported database stack:
 
-- ✅ **Mandatory Registry**: All accessible endpoints must be explicitly mapped in `ENDPOINT_PERMISSIONS`.
-- ✅ **Default Block**: Unmapped or unauthorized routes return `403 Forbidden` by default.
-- ✅ **Unauthenticated Gate**: Anonymous users are blocked with `401 Unauthorized`.
-- ✅ **Segment Verification**: Verified nested routes like `/auth/2fa/setup` and `/scim/v2/Users/[id]`.
+- ✅ **MongoDB**: Local instances and Atlas (SRV) clusters.
+- ✅ **SQLite**: In-process database for lightweight deployments (via Drizzle).
+- ✅ **MariaDB**: High-performance relational storage (via Drizzle).
+- ✅ **PostgreSQL**: Enterprise relational storage (via Drizzle).
 
-### 2. Triple-Lock Security 🛡️
+### 2. Server Hooks Middleware (53/53) 🔒
 
-- ✅ **Build Stripping**: Verified that `/api/testing` is removed from production builds.
-- ✅ **Secure Handshake**: All test requests now require a high-entropy UUID secret.
-- ✅ **Network Lock**: Testing utilities strictly restricted to `127.0.0.1`.
+**Files:**
 
-### 3. Database-per-Worker Isolation ⚡
+- `tests/unit/hooks/` (Passing - 100%)
+- `tests/unit/databases/database-resilience.test.ts` (7 tests)
+- `tests/unit/databases/cache-service.test.ts` (9 tests)
 
-- ✅ **Parallel Speed**: E2E tests now run with `workers: 4` without SQLite locking issues.
-- ✅ **Atomic State**: Each worker operates on a unique `.db` file, ensuring total data isolation.
+**Firewall and Security Hardening:**
+
+- ✅ TEST_MODE Isolation: Firewall logic is now explicitly verified via `x-test-request` headers.
+- ✅ Pattern Detection: Robust detection of SQLi, XSS, and Administrative enumeration.
+
+### 3. Smart Onboarding & Redirection 🚀
+
+**Coverage:**
+
+- ✅ **Empty CMS Logic**: Admins are automatically redirected to `/config/collectionbuilder` if no collections exist.
+- ✅ **Error Recovery**: Graceful fallback to `/` ensures a resilient user experience during initialization failures.
+- ✅ **UI Synchronization**: Sidebars and headers are correctly persisted across error states.
+
+---
+
+## 🔧 Infrastructure & Reliability
+
+### Automated CI/CD
+
+Our GitHub Actions pipeline (`ci.yml`) is 100% synchronized with the local environment:
+
+- **Git Casing Alignment**: Standardized `contentPath` casing ensures compatibility with Linux runners.
+- **Timer Stabilization**: `TEST_MODE` now bypasses non-deterministic timers in `LoadingStore` and `ToastStore` for synchronous reliability.
+- **Matrix Testing**: Integration and E2E tests are executed against all supported databases in a matrix.
+
+### Recent Improvements
+
+- ✅ **Consolidated Mocking**: High-fidelity mocks in `tests/unit/setup.ts` provide a stable foundation for the entire logic layer.
+- ✅ **Logic Transparency**: Project-internal services (Automation, GDPR, SystemStore) now run against real source code instead of shallow mocks.
 
 ---
 
 ## 🚀 Running Tests
 
-### Parallel E2E Suite
+### Unit Tests
 
 ```bash
-# Run with 4 concurrent workers
-npx playwright test --workers=4
-```
-
-### Unit Tests (Unified Suite)
-
-```bash
-# Component, Service & Browser logic (jsdom)
 bun run test:unit
 ```
 
-Last Updated: 2026-04-03
-Current Pass Rate: 100%
-Current State: Fail-Closed / Parallel Optimized
+### Integration Tests
+
+```bash
+bun run test:integration
+```
+
+### E2E Tests
+
+```bash
+bun x playwright test
+```
+
+### All Tests
+
+```bash
+bun run test:all
+```

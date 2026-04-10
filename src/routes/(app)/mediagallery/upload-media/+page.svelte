@@ -20,18 +20,21 @@
 -->
 
 <script lang="ts">
-import { Tabs } from "@skeletonlabs/skeleton-svelte";
-import PageTitle from "@src/components/page-title.svelte";
-import { uploadMedia_title } from "@src/paraglide/messages";
-import { goto } from "$app/navigation";
-import LocalUpload from "./local-upload.svelte";
-import RemoteUpload from "./remote-upload.svelte";
+	import { Tabs } from '@skeletonlabs/skeleton-svelte';
+	import PageTitle from '@src/components/page-title.svelte';
+	import { uploadMedia_title } from '@src/paraglide/messages';
+	import { goto } from '$app/navigation';
+	import type { PageData } from './$types';
+	import LocalUpload from './local-upload.svelte';
+	import RemoteUpload from './remote-upload.svelte';
 
-let tabSet = $state("0");
+	let { data }: { data: PageData } = $props();
+	let tabSet = $state('0');
 
-function handleUploadComplete() {
-	goto("/mediagallery");
-}
+	function handleUploadComplete() {
+		const target = data.folderId ? `/mediagallery?folderId=${encodeURIComponent(data.folderId)}` : '/mediagallery';
+		goto(target, { invalidateAll: true });
+	}
 </script>
 
 <!-- PageTitle -->
@@ -66,7 +69,7 @@ function handleUploadComplete() {
 			<Tabs.Indicator />
 		</Tabs.List>
 
-		<Tabs.Content value="0"><div class="p-4"><LocalUpload onUploadComplete={handleUploadComplete} /></div></Tabs.Content>
-		<Tabs.Content value="1"><div class="p-4"><RemoteUpload onUploadComplete={handleUploadComplete} /></div></Tabs.Content>
+		<Tabs.Content value="0"><div class="p-4"><LocalUpload folderId={data.folderId} onUploadComplete={handleUploadComplete} redirectOnSuccess={false} /></div></Tabs.Content>
+		<Tabs.Content value="1"><div class="p-4"><RemoteUpload folderId={data.folderId} onUploadComplete={handleUploadComplete} /></div></Tabs.Content>
 	</Tabs>
 </div>

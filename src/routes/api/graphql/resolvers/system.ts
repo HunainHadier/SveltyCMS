@@ -3,14 +3,14 @@
  * @description System-level GraphQL resolvers for health, diagnostics, navigation, and collection stats.
  */
 
-import { contentManager } from "@src/content";
-import type { User } from "@src/databases/auth/types";
-import { logger } from "@utils/logger.server";
+import { contentManager } from '@src/content/content-manager';
+import type { User } from '@src/databases/auth/types';
+import { logger } from '@utils/logger.server';
 
 interface GraphQLContext {
-  locale?: string;
-  tenantId?: string | null;
-  user?: User;
+	locale?: string;
+	tenantId?: string | null;
+	user?: User;
 }
 
 export const systemTypeDefs = `
@@ -98,150 +98,140 @@ export const systemTypeDefs = `
 `;
 
 export const systemResolvers = {
-  Query: {
-    // --- Collection Metadata ---
-    collectionStats: async (
-      _: unknown,
-      args: { collectionId: string },
-      context: GraphQLContext,
-    ) => {
-      if (!context.user) {
-        throw new Error("Authentication required");
-      }
-      try {
-        return await contentManager.getCollectionStats(args.collectionId, context.tenantId);
-      } catch (error) {
-        logger.error("Error in collectionStats:", {
-          error,
-          collectionId: args.collectionId,
-          tenantId: context.tenantId,
-        });
-        throw new Error("Failed to fetch collection stats");
-      }
-    },
+	Query: {
+		// --- Collection Metadata ---
+		collectionStats: async (_: unknown, args: { collectionId: string }, context: GraphQLContext) => {
+			if (!context.user) {
+				throw new Error('Authentication required');
+			}
+			try {
+				return await contentManager.getCollectionStats(args.collectionId, context.tenantId);
+			} catch (error) {
+				logger.error('Error in collectionStats:', {
+					error,
+					collectionId: args.collectionId,
+					tenantId: context.tenantId
+				});
+				throw new Error('Failed to fetch collection stats');
+			}
+		},
 
-    allCollectionStats: async (_: unknown, __: unknown, context: GraphQLContext) => {
-      if (!context.user) {
-        throw new Error("Authentication required");
-      }
-      try {
-        const collections = await contentManager.getCollections(context.tenantId);
-        return collections
-          .map((col) => contentManager.getCollectionStats(col._id!, context.tenantId))
-          .filter(Boolean);
-      } catch (error) {
-        logger.error("Error in allCollectionStats:", {
-          error,
-          tenantId: context.tenantId,
-        });
-        throw new Error("Failed to fetch all collection stats");
-      }
-    },
+		allCollectionStats: async (_: unknown, __: unknown, context: GraphQLContext) => {
+			if (!context.user) {
+				throw new Error('Authentication required');
+			}
+			try {
+				const collections = await contentManager.getCollections(context.tenantId);
+				return collections.map((col) => contentManager.getCollectionStats(col._id!, context.tenantId)).filter(Boolean);
+			} catch (error) {
+				logger.error('Error in allCollectionStats:', {
+					error,
+					tenantId: context.tenantId
+				});
+				throw new Error('Failed to fetch all collection stats');
+			}
+		},
 
-    // --- Navigation ---
-    navigationStructure: async (
-      _: unknown,
-      args: { options?: { maxDepth?: number; expandedIds?: string[] } },
-      context: GraphQLContext,
-    ) => {
-      if (!context.user) {
-        throw new Error("Authentication required");
-      }
-      try {
-        const expandedIds = new Set(args.options?.expandedIds || []);
-        return await contentManager.getNavigationStructureProgressive({
-          maxDepth: args.options?.maxDepth ?? 1,
-          expandedIds,
-          tenantId: context.tenantId,
-        });
-      } catch (error) {
-        logger.error("Error in navigationStructure:", {
-          error,
-          tenantId: context.tenantId,
-        });
-        throw new Error("Failed to fetch navigation structure");
-      }
-    },
+		// --- Navigation ---
+		navigationStructure: async (_: unknown, args: { options?: { maxDepth?: number; expandedIds?: string[] } }, context: GraphQLContext) => {
+			if (!context.user) {
+				throw new Error('Authentication required');
+			}
+			try {
+				const expandedIds = new Set(args.options?.expandedIds || []);
+				return await contentManager.getNavigationStructureProgressive({
+					maxDepth: args.options?.maxDepth ?? 1,
+					expandedIds,
+					tenantId: context.tenantId
+				});
+			} catch (error) {
+				logger.error('Error in navigationStructure:', {
+					error,
+					tenantId: context.tenantId
+				});
+				throw new Error('Failed to fetch navigation structure');
+			}
+		},
 
-    nodeChildren: async (_: unknown, args: { nodeId: string }, context: GraphQLContext) => {
-      if (!context.user) {
-        throw new Error("Authentication required");
-      }
-      try {
-        return await contentManager.getNodeChildren(args.nodeId, context.tenantId);
-      } catch (error) {
-        logger.error("Error in nodeChildren:", {
-          error,
-          nodeId: args.nodeId,
-          tenantId: context.tenantId,
-        });
-        throw new Error("Failed to fetch node children");
-      }
-    },
+		nodeChildren: async (_: unknown, args: { nodeId: string }, context: GraphQLContext) => {
+			if (!context.user) {
+				throw new Error('Authentication required');
+			}
+			try {
+				return await contentManager.getNodeChildren(args.nodeId, context.tenantId);
+			} catch (error) {
+				logger.error('Error in nodeChildren:', {
+					error,
+					nodeId: args.nodeId,
+					tenantId: context.tenantId
+				});
+				throw new Error('Failed to fetch node children');
+			}
+		},
 
-    breadcrumb: async (_: unknown, args: { path: string }, context: GraphQLContext) => {
-      if (!context.user) {
-        throw new Error("Authentication required");
-      }
-      try {
-        return await contentManager.getBreadcrumb(args.path);
-      } catch (error) {
-        logger.error("Error in breadcrumb:", {
-          error,
-          path: args.path,
-          tenantId: context.tenantId,
-        });
-        throw new Error("Failed to fetch breadcrumb");
-      }
-    },
+		breadcrumb: async (_: unknown, args: { path: string }, context: GraphQLContext) => {
+			if (!context.user) {
+				throw new Error('Authentication required');
+			}
+			try {
+				return await contentManager.getBreadcrumb(args.path);
+			} catch (error) {
+				logger.error('Error in breadcrumb:', {
+					error,
+					path: args.path,
+					tenantId: context.tenantId
+				});
+				throw new Error('Failed to fetch breadcrumb');
+			}
+		},
 
-    // --- Health & Diagnostics ---
-    contentManagerHealth: async (_: unknown, __: unknown, context: GraphQLContext) => {
-      if (!context.user) {
-        throw new Error("Authentication required");
-      }
-      try {
-        return await contentManager.getHealthStatus();
-      } catch (error) {
-        logger.error("Error in contentManagerHealth:", { error });
-        throw new Error("Failed to fetch health status");
-      }
-    },
+		// --- Health & Diagnostics ---
+		contentManagerHealth: async (_: unknown, __: unknown, context: GraphQLContext) => {
+			if (!context.user) {
+				throw new Error('Authentication required');
+			}
+			try {
+				return await contentManager.getHealthStatus();
+			} catch (error) {
+				logger.error('Error in contentManagerHealth:', { error });
+				throw new Error('Failed to fetch health status');
+			}
+		},
 
-    contentManagerDiagnostics: async (_: unknown, __: unknown, context: GraphQLContext) => {
-      if (!context.user?.isAdmin) {
-        throw new Error("Admin access required");
-      }
-      try {
-        return await contentManager.getDiagnostics();
-      } catch (error) {
-        logger.error("Error in contentManagerDiagnostics:", { error });
-        throw new Error("Failed to fetch diagnostics");
-      }
-    },
+		contentManagerDiagnostics: async (_: unknown, __: unknown, context: GraphQLContext) => {
+			if (!context.user?.isAdmin) {
+				throw new Error('Admin access required');
+			}
+			try {
+				return await contentManager.getDiagnostics();
+			} catch (error) {
+				logger.error('Error in contentManagerDiagnostics:', { error });
+				throw new Error('Failed to fetch diagnostics');
+			}
+		},
 
-    contentManagerMetrics: async (_: unknown, __: unknown, context: GraphQLContext) => {
-      if (!context.user?.isAdmin) {
-        throw new Error("Admin access required");
-      }
-      try {
-        return await contentManager.getMetrics();
-      } catch (error) {
-        logger.error("Error in contentManagerMetrics:", { error });
-        throw new Error("Failed to fetch metrics");
-      }
-    },
+		contentManagerMetrics: async (_: unknown, __: unknown, context: GraphQLContext) => {
+			if (!context.user?.isAdmin) {
+				throw new Error('Admin access required');
+			}
+			try {
+				return await contentManager.getMetrics();
+			} catch (error) {
+				logger.error('Error in contentManagerMetrics:', { error });
+				throw new Error('Failed to fetch metrics');
+			}
+		},
 
-    validateContentStructure: async (_: unknown, __: unknown, context: GraphQLContext) => {
-      if (!context.user?.isAdmin) {
-        throw new Error("Admin access required");
-      }
-      try {
-        return await contentManager.validateStructure();
-      } catch (error) {
-        logger.error("Error in validateContentStructure:", { error });
-        throw new Error("Failed to validate structure");
-      }
-    },
-  },
+		validateContentStructure: async (_: unknown, __: unknown, context: GraphQLContext) => {
+			if (!context.user?.isAdmin) {
+				throw new Error('Admin access required');
+			}
+			try {
+				return await contentManager.validateStructure();
+			} catch (error) {
+				logger.error('Error in validateContentStructure:', { error });
+				throw new Error('Failed to validate structure');
+			}
+		}
+	}
 };

@@ -6,32 +6,33 @@
  *   - Verifies successful navigation to the admin area
  *   - Logs out and checks redirect to login page
  */
-import { expect, test } from "@playwright/test";
-import { loginAsAdmin, logout } from "./helpers/auth";
+import { expect, test } from '@playwright/test';
+import { ensureSidebarVisible, loginAsAdmin, logout } from './helpers/auth';
 
-test.describe("Login and Logout Flow", () => {
-  // Ensure we start with a clean state for the login test
-  test.use({ storageState: { cookies: [], origins: [] } });
+test('Login and logout flow', async ({ page }) => {
+	// Set a higher timeout for this test (optional)
+	test.setTimeout(120_000); // 2 minutes
 
-  test("should login and logout successfully", async ({ page }) => {
-    // Set a higher timeout for this test
-    test.setTimeout(120_000); // 2 minutes
+	// Use the auth helper to login
+	await loginAsAdmin(page);
 
-    // Use the auth helper to login
-    await loginAsAdmin(page);
+	// Assert we're logged in and at the Collections page
+	await expect(page).toHaveURL(/\/(Collections|admin|dashboard)/, {
+		timeout: 10_000
+	});
+	console.log('✓ Login successful, current URL:', page.url());
 
-    // Assert we're logged in and at a valid post-login page
-    // Fresh installs redirect to collectionbuilder, existing ones to Collections/admin/dashboard
-    await expect(page).toHaveURL(/\/(Collections|admin|dashboard|collectionbuilder)/, {
-      timeout: 10_000,
-    });
-    console.log("✓ Login successful, current URL:", page.url());
+	// On mobile viewports, open sidebar to access logout button
+	await ensureSidebarVisible(page);
 
-    // Click logout
-    await logout(page);
+	// Wait for logout button and click it
+	// const logoutButton = page.locator('button[aria-label="Sign Out"]').first();
+	// await expect(logoutButton).toBeVisible({ timeout: 30000 });
 
-    // Assert redirect back to login
-    await expect(page).toHaveURL(/\/(login|signup)/, { timeout: 10_000 });
-    console.log("✓ Logout successful");
-  });
+	// Click logout
+	await logout(page);
+
+	// Assert redirect back to login
+	await expect(page).toHaveURL(/\/(login|signup)/, { timeout: 10_000 });
+	console.log('✓ Logout successful');
 });

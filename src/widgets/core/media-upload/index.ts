@@ -12,186 +12,181 @@
  * - **Advanced Aggregation**: Performs a `$lookup` to filter/sort based on actual media metadata.
  */
 
-import { createWidget } from "@src/widgets/widget-factory";
+import { widget_media_description } from '@src/paraglide/messages';
+import { createWidget } from '@src/widgets/widget-factory';
 
 // import Checkbox from '@src/widgets/core/checkbox/index';
 // import Input from '@src/widgets/core/input/index';
 
 // Type for aggregation field parameter
 interface AggregationField {
-  db_fieldName: string;
-  [key: string]: unknown;
+	db_fieldName: string;
+	[key: string]: unknown;
 }
 
-import {
-  array,
-  type BaseIssue,
-  type BaseSchema,
-  minLength,
-  optional,
-  pipe,
-  string,
-  type InferInput as ValibotInput,
-} from "valibot";
-import type { MediaProps } from "./types";
+import { array, type BaseIssue, type BaseSchema, minLength, optional, pipe, string, type InferInput as ValibotInput } from 'valibot';
+import type { MediaProps } from './types';
 
 // ✅ SSOT: Validation Schema - Exported for use in Input.svelte
-export const createValidationSchema = (
-  field: ReturnType<typeof MediaWidget>,
-): BaseSchema<unknown, unknown, BaseIssue<unknown>> => {
-  // The base schema for a single media ID (must be a non-empty string).
-  const idSchema = pipe(string(), minLength(1, "A media file is required."));
+export const createValidationSchema = (field: ReturnType<typeof MediaWidget>): BaseSchema<unknown, unknown, BaseIssue<unknown>> => {
+	// The base schema for a single media ID (must be a non-empty string).
+	const idSchema = pipe(string(), minLength(1, 'A media file is required.'));
 
-  // If multiupload is enabled, the value should be an array of IDs.
-  if (field.multiupload) {
-    const arraySchema = array(idSchema);
-    // If the field is required, the array must not be empty.
-    return field.required
-      ? pipe(arraySchema, minLength(1, "At least one media file is required."))
-      : optional(arraySchema);
-  }
+	// If multiupload is enabled, the value should be an array of IDs.
+	if (field.multiupload) {
+		const arraySchema = array(idSchema);
+		// If the field is required, the array must not be empty.
+		return field.required ? pipe(arraySchema, minLength(1, 'At least one media file is required.')) : optional(arraySchema);
+	}
 
-  // Otherwise, the value is just a single ID string.
-  return field.required ? idSchema : optional(idSchema, "");
+	// Otherwise, the value is just a single ID string.
+	return field.required ? idSchema : optional(idSchema, '');
 };
+
+function isFile(value: unknown): value is File {
+	return typeof File !== 'undefined' && value instanceof File;
+}
 
 // Create the widget definition using the factory.
 const MediaWidget = createWidget<MediaProps>({
-  Name: "MediaUpload",
-  Icon: "mdi:image-multiple",
-  Description: "A powerful media selector widget with support for single or multiple uploads.",
-  inputComponent: () => import("./input.svelte"),
-  inputComponentPath: "/src/widgets/core/media-upload/input.svelte",
-  displayComponent: () => import("./display.svelte"),
-  displayComponentPath: "/src/widgets/core/media-upload/display.svelte",
-  validationSchema: createValidationSchema,
+	Name: 'MediaUpload',
+	Icon: 'mdi:image-multiple',
+	Description: widget_media_description(),
+	inputComponentPath: '/src/widgets/core/media-upload/input.svelte',
+	displayComponentPath: '/src/widgets/core/media-upload/display.svelte',
+	validationSchema: createValidationSchema,
 
-  // Set widget-specific defaults.
-  defaults: {
-    multiupload: false,
-    allowedTypes: [],
-    folder: "global",
-  },
+	// Set widget-specific defaults.
+	defaults: {
+		multiupload: false,
+		allowedTypes: [],
+		folder: 'global'
+	},
 
-  modifyRequest: async ({ data, field, user, tenantId, collectionName }) => {
-    if (import.meta.env.SSR) {
-      const accessor = data as any;
-      const value = accessor.get();
-      if (!value) {
-        return;
-      }
+	modifyRequest: async ({ data, field, user, tenantId, collectionName }) => {
+		if (import.meta.env.SSR) {
+			const accessor = data as any;
+			const value = accessor.get();
+			if (!value) {
+				return {};
+			}
 
-      // We only process if it's a File object (meaning it's a new upload)
-      if (value instanceof File) {
-        const { MediaService } = await import("@src/utils/media/media-service.server");
-        const { dbAdapter } = await import("@src/databases/db");
-        if (!dbAdapter) {
-          throw new Error("Database adapter not available");
-        }
+			const resolvedTenantId = typeof tenantId === 'string' && tenantId.trim().length > 0 ? tenantId : undefined;
+			const userId = typeof (user as any)?._id === 'string' ? (user as any)._id : String((user as any)?._id ?? '');
 
-        const service = new MediaService(dbAdapter);
-        const f = field as any;
+			const normalizeMediaValue = (input: unknown): unknown => {
+				if (Array.isArray(input)) {
+					return input
+						.map((item) => normalizeMediaValue(item))
+						.filter((item) => typeof item === 'string' && item.length > 0);
+				}
 
-        // DYNAMIC FOLDER RESOLUTION:
-        // 1. Explicitly configured field.folder (from schema)
-        // 2. Default to collections/[collectionName] if available
-        // 3. Fallback to tenantId or 'global'
-        const basePath =
-          f.folder ||
-          (collectionName
-            ? `collections/${String(collectionName).toLowerCase()}`
-            : tenantId || "global");
+				if (typeof input === 'object' && input !== null) {
+					const candidate = input as { _id?: unknown };
+					if (typeof candidate._id === 'string' && candidate._id.length > 0) {
+						return candidate._id;
+					}
+				}
 
-        const savedMedia = await service.saveMedia(
-          value,
-          (user as any)._id.toString(),
-          "private",
-          basePath,
-        );
-        accessor.update(savedMedia._id);
-      } else if (Array.isArray(value)) {
-        // Handle multiupload
-        const processedIds: string[] = [];
-        const { MediaService } = await import("@src/utils/media/media-service.server");
-        const { dbAdapter } = await import("@src/databases/db");
-        if (!dbAdapter) {
-          throw new Error("Database adapter not available");
-        }
-        const service = new MediaService(dbAdapter);
-        const f = field as any;
+				return input;
+			};
 
-        const basePath =
-          f.folder ||
-          (collectionName
-            ? `collections/${String(collectionName).toLowerCase()}`
-            : tenantId || "global");
+			const normalizedValue = normalizeMediaValue(value) as File | string | string[] | null | undefined;
 
-        for (const item of value) {
-          if (item instanceof File) {
-            const savedMedia = await service.saveMedia(
-              item,
-              (user as any)._id.toString(),
-              "private",
-              basePath,
-            );
-            processedIds.push(savedMedia._id);
-          } else {
-            processedIds.push(item);
-          }
-        }
-        accessor.update(processedIds);
-      }
-    }
-  },
+			if (normalizedValue !== value) {
+				accessor.update(normalizedValue);
+			}
 
-  GuiSchema: {
-    multiupload: { widget: "Checkbox", label: "Allow Multiple Files" },
-    folder: {
-      widget: "Input",
-      label: "Storage Folder",
-      placeholder: "e.g. collection/post",
-    },
-    placeholder: {
-      widget: "Input",
-      label: "Placeholder Text",
-      required: false,
-    },
-    watermark: {
-      widget: "group",
-      label: "Watermark Options",
-      fields: {
-        text: { widget: "Input", label: "Watermark Text" },
-        position: {
-          widget: "Input",
-          label: "Position (e.g., center, top-right)",
-        },
-        opacity: { widget: "Input", label: "Opacity (0-1)" },
-        scale: { widget: "Input", label: "Scale (e.g., 0.5 for 50%)" },
-      },
-    },
-  },
+			// We only process if it's a File object (meaning it's a new upload)
+			if (isFile(normalizedValue)) {
+				const { MediaService } = await import('@src/utils/media/media-service.server');
+				const { dbAdapter } = await import('@src/databases/db');
+				if (!dbAdapter) {
+					throw new Error('Database adapter not available');
+				}
 
-  // Aggregation performs a lookup to search by the actual media file name.
-  aggregations: {
-    filters: async ({ field, filter }: { field: AggregationField; filter: string }) => [
-      // Join with the 'media_files' collection.
-      {
-        $lookup: {
-          from: "media_files",
-          localField: field.db_fieldName,
-          foreignField: "_id",
-          as: "media_docs",
-        },
-      },
-      // Filter based on the name of the joined media files.
-      {
-        $match: {
-          "media_docs.name": { $regex: filter, $options: "i" },
-        },
-      },
-    ],
-    // Sorting would follow a similar `$lookup` pattern.
-  },
+				const service = new MediaService(dbAdapter);
+				const f = field as any;
+
+				// DYNAMIC FOLDER RESOLUTION:
+				// 1. Explicitly configured field.folder (from schema)
+				// 2. Default to collections/[collectionName] if available
+				// 3. Fallback to tenantId or 'global'
+				const basePath = f.folder || (collectionName ? `collections/${String(collectionName).toLowerCase()}` : resolvedTenantId || 'global');
+
+				const savedMedia = await service.saveMedia(normalizedValue, userId, 'private', basePath, resolvedTenantId);
+				accessor.update(savedMedia._id);
+			} else if (Array.isArray(normalizedValue)) {
+				// Handle multiupload
+				const processedIds: string[] = [];
+				const { MediaService } = await import('@src/utils/media/media-service.server');
+				const { dbAdapter } = await import('@src/databases/db');
+				if (!dbAdapter) {
+					throw new Error('Database adapter not available');
+				}
+				const service = new MediaService(dbAdapter);
+				const f = field as any;
+
+				const basePath = f.folder || (collectionName ? `collections/${String(collectionName).toLowerCase()}` : resolvedTenantId || 'global');
+
+				for (const item of normalizedValue) {
+					if (isFile(item)) {
+						const savedMedia = await service.saveMedia(item, userId, 'private', basePath, resolvedTenantId);
+						processedIds.push(savedMedia._id);
+					} else if (typeof item === 'string') {
+						processedIds.push(item);
+					}
+				}
+				accessor.update(processedIds);
+			} else if (typeof normalizedValue === 'string') {
+				accessor.update(normalizedValue);
+			}
+		}
+		return {};
+	},
+
+	GuiSchema: {
+		multiupload: { widget: 'Checkbox', label: 'Allow Multiple Files' },
+		folder: {
+			widget: 'Input',
+			label: 'Storage Folder',
+			placeholder: 'e.g. collection/post'
+		},
+		placeholder: {
+			widget: 'Input',
+			label: 'Placeholder Text',
+			required: false
+		},
+		watermark: {
+			widget: 'group',
+			label: 'Watermark Options',
+			fields: {
+				text: { widget: 'Input', label: 'Watermark Text' },
+				position: {
+					widget: 'Input',
+					label: 'Position (e.g., center, top-right)'
+				},
+				opacity: { widget: 'Input', label: 'Opacity (0-1)' },
+				scale: { widget: 'Input', label: 'Scale (e.g., 0.5 for 50%)' }
+			}
+		}
+	},
+
+	// Aggregation performs a lookup to search by the actual media file name.
+	// Note: This uses SQL-compatible syntax. For MongoDB, use dbAdapter.media.search instead.
+	aggregations: {
+		filters: async ({ field, filter }: { field: AggregationField; filter: string }) => {
+			// Return SQL WHERE clause pattern for database-agnostic filtering
+			// The actual implementation will be handled by the dbAdapter's search method
+			// which is called in the API layer with proper database-specific syntax
+			return {
+				field: field.db_fieldName,
+				operator: 'like',
+				value: filter
+			};
+		}
+		// Sorting would follow a similar pattern.
+	}
 });
 
 export default MediaWidget;

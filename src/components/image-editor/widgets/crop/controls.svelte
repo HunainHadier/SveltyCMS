@@ -1,130 +1,387 @@
-<!-- 
- @file src/components/image-editor/widgets/Crop/Controls.svelte
- @component Controls for the Crop tool
- -->
+<!--
+@file: src/components/image-editor/widgets/Crop/Controls.svelte
+@component
+Modern, responsive crop controls with keyboard shortcuts and accessibility.
+Supports multiple aspect ratios including common social media formats.
+-->
 <script lang="ts">
-import { imageEditorStore } from "@src/stores/image-editor-store.svelte";
-import { ASPECT_RATIO_PRESETS } from "./aspect";
-import type { CropShape } from "./types";
+	import type { CropShape } from './types';
 
-// Keyboard shortcuts for crop
-$effect(() => {
-	const handleKeydown = (e: KeyboardEvent) => {
-		if (imageEditorStore.activeToolId !== "crop") return;
+	let {
+		crop,
+		onRotateLeft,
+		onRotateRight,
+		onFlipHorizontal,
+		onFlipVertical,
+		onCropShapeChange,
+		onAspectRatio,
+		onCropChange,
+		cropShape
+	}: {
+		crop: { x: number; y: number; width: number; height: number };
+		onRotateLeft: () => void;
+		onRotateRight: () => void;
+		onFlipHorizontal: () => void;
+		onFlipVertical?: () => void;
+		onCropShapeChange: (shape: CropShape) => void;
+		onAspectRatio: (ratio: number | null) => void;
+		onCropChange: (nextCrop: { x: number; y: number; width: number; height: number }) => void;
+		cropShape: CropShape;
+	} = $props();
 
-		// R for rotate right, L for rotate left
-		if (e.key.toLowerCase() === "r") imageEditorStore.rotate(90);
-		if (e.key.toLowerCase() === "l") imageEditorStore.rotate(-90);
+	interface AspectPreset {
+		label: string;
+		ratio: number;
+		icon: string;
+		shortcut?: string;
+	}
 
-		// F for flip horizontal
-		if (e.key.toLowerCase() === "f") imageEditorStore.flipH();
+	// Aspect ratio presets - ordered by popularity
+	const aspectPresets: AspectPreset[] = [
+		{ label: 'Free', ratio: 0, icon: 'mdi:crop-free', shortcut: '0' },
+		{ label: '1:1', ratio: 1, icon: 'mdi:crop-square', shortcut: '1' },
+		{ label: '4:3', ratio: 4 / 3, icon: 'mdi:crop-landscape', shortcut: '2' },
+		{ label: '3:2', ratio: 3 / 2, icon: 'mdi:crop-3-2' },
+		{ label: '16:9', ratio: 16 / 9, icon: 'mdi:crop-16-9', shortcut: '3' },
+		{ label: '9:16', ratio: 9 / 16, icon: 'mdi:crop-portrait' },
+		{ label: '2:3', ratio: 2 / 3, icon: 'mdi:crop-2-3' }
+	];
 
-		// Number keys for presets
-		if (e.key === "1") onAspectChange(1); // Square
-		if (e.key === "0") onAspectChange(null); // Free
-	};
+	let activePreset = $state(1); // Default to 1:1 (square)
 
-	window.addEventListener("keydown", handleKeydown);
-	return () => window.removeEventListener("keydown", handleKeydown);
-});
+	function handleRatio(ratio: number | null) {
+		if (ratio === 0) {
+			// Free ratio - no constraint
+			activePreset = 0;
+			onAspectRatio(null);
+		} else if (ratio) {
+			activePreset = aspectPresets.findIndex((p) => p.ratio === ratio);
+			if (activePreset === -1) activePreset = 1;
+			onAspectRatio(ratio);
+		} else {
+			activePreset = 0;
+		}
+	}
 
-function onAspectChange(ratio: number | null) {
-	const current = imageEditorStore.state.crop;
-	if (!current) return;
-	imageEditorStore.updateCrop({ ...current, aspectRatio: ratio });
-}
+	function selectPreset(preset: AspectPreset, index: number) {
+		activePreset = index;
+		onAspectRatio(preset.ratio || null);
+	}
 
-function onCropShapeChange(shape: CropShape) {
-	const current = imageEditorStore.state.crop;
-	if (!current) return;
-	imageEditorStore.updateCrop({ ...current, shape });
-}
+	function updateCropField(field: 'x' | 'y' | 'width' | 'height', value: string) {
+		const numeric = Number.parseInt(value, 10);
+		if (!Number.isFinite(numeric)) {
+			return;
+		}
+
+		onCropChange({
+			...crop,
+			[field]: numeric
+		});
+	}
+
+	// Keyboard shortcuts
+	function handleKeyDown(e: KeyboardEvent) {
+		if ((e.target as HTMLElement).tagName === 'INPUT') {
+			return;
+		}
+
+		const cmdOrCtrl = e.metaKey || e.ctrlKey;
+
+		switch (e.key) {
+			case 'r':
+			case 'R':
+				if (!cmdOrCtrl) {
+					e.preventDefault();
+					onRotateRight();
+				}
+				break;
+			case 'l':
+			case 'L':
+				if (!cmdOrCtrl) {
+					e.preventDefault();
+					onRotateLeft();
+				}
+				break;
+			case 'f':
+			case 'F':
+				if (!cmdOrCtrl) {
+					e.preventDefault();
+					onFlipHorizontal();
+				}
+				break;
+			case '1':
+				e.preventDefault();
+				handleRatio(1);
+				break;
+			case '0':
+				e.preventDefault();
+				handleRatio(0);
+				break;
+			case '3':
+				if (!cmdOrCtrl) {
+					e.preventDefault();
+					handleRatio(16 / 9);
+				}
+				break;
+		}
+	}
 </script>
 
-<div class="flex flex-col gap-4 p-4 text-white">
-	<!-- Aspect Ratio Presets -->
-	<div class="flex flex-col gap-2">
-		<span class="text-xs font-bold uppercase tracking-widest text-surface-400">Aspect Ratio</span>
-		<div class="grid grid-cols-3 gap-2">
-			{#each ASPECT_RATIO_PRESETS as preset}
+<svelte:window onkeydown={handleKeyDown} />
+
+<div class="crop-controls" role="toolbar" aria-label="Crop controls">
+	<!-- Group 1: Aspect Ratio Presets -->
+	<div class="control-group">
+		<span class="control-label">Aspect</span>
+		<div class="aspect-ratios">
+			{#each aspectPresets as preset, i}
 				<button
-					class="flex flex-col items-center gap-1 rounded-lg border border-surface-700 bg-surface-800 p-2 transition-all hover:border-primary-500 hover:bg-surface-700
-                        {imageEditorStore.state.crop?.aspectRatio === preset.value ? 'border-primary-500 bg-primary-500/10' : ''}"
-					onclick={() => onAspectChange(preset.value)}
-					title={preset.description}
+					type="button"
+					class="aspect-btn"
+					class:active={activePreset === i}
+					onclick={() => selectPreset(preset, i)}
+					title="{preset.label}{preset.shortcut ? ` (${preset.shortcut})` : ''}"
+					aria-label="Aspect ratio {preset.label}"
+					aria-pressed={activePreset === i}
 				>
-					{#if preset.icon}
-						<iconify-icon icon={preset.icon} width="20"></iconify-icon>
-					{:else}
-						<div class="flex h-5 w-5 items-center justify-center text-[10px] font-bold border border-current rounded-sm">
-							{preset.label}
-						</div>
-					{/if}
-					<span class="text-[10px]">{preset.label}</span>
+					<iconify-icon icon={preset.icon} width="16"></iconify-icon>
+					<span class="hidden sm:inline">{preset.label}</span>
 				</button>
 			{/each}
 		</div>
 	</div>
 
-	<!-- Crop Shape -->
-	<div class="flex flex-col gap-2">
-		<span class="text-xs font-bold uppercase tracking-widest text-surface-400">Shape</span>
-		<div class="flex gap-2">
+	<!-- Group 2: Shape Selection -->
+	<div class="control-group">
+		<span class="control-label">Shape</span>
+		<div class="btn-group" role="radiogroup" aria-label="Crop shape">
 			<button
-				class="flex flex-1 items-center justify-center gap-2 rounded-lg border border-surface-700 bg-surface-800 p-2 transition-all hover:border-primary-500
-                    {imageEditorStore.state.crop?.shape === 'rect' ? 'border-primary-500 bg-primary-500/10' : ''}"
-				onclick={() => onCropShapeChange('rect')}
+				type="button"
+				class="btn"
+				class:active={cropShape === 'rectangle' || cropShape === 'square'}
+				onclick={() => onCropShapeChange('rectangle')}
+				title="Rectangle"
 			>
-				<iconify-icon icon="mdi:rectangle-outline" width="20"></iconify-icon>
-				<span class="text-xs">Rectangle</span>
+				<iconify-icon icon="mdi:crop-landscape" width="20"></iconify-icon>
 			</button>
-			<button
-				class="flex flex-1 items-center justify-center gap-2 rounded-lg border border-surface-700 bg-surface-800 p-2 transition-all hover:border-primary-500
-                    {imageEditorStore.state.crop?.shape === 'circle' ? 'border-primary-500 bg-primary-500/10' : ''}"
-				onclick={() => onCropShapeChange('circle')}
-			>
+			<button type="button" class="btn" class:active={cropShape === 'square'} onclick={() => onCropShapeChange('square')} title="Square">
+				<iconify-icon icon="mdi:crop-square" width="20"></iconify-icon>
+			</button>
+			<button type="button" class="btn" class:active={cropShape === 'circular'} onclick={() => onCropShapeChange('circular')} title="Circle">
 				<iconify-icon icon="mdi:circle-outline" width="20"></iconify-icon>
-				<span class="text-xs">Circle</span>
 			</button>
 		</div>
 	</div>
 
-	<!-- Transformation Shortcuts -->
-	<div class="flex flex-col gap-2 pt-2 border-t border-surface-700">
-		<div class="flex gap-2">
-			<button
-				class="btn btn-sm preset-tonal-surface flex-1"
-				onclick={() => imageEditorStore.rotate(-90)}
-				title="Rotate Left (L)"
-			>
-				<iconify-icon icon="mdi:rotate-left" width="18"></iconify-icon>
-				<span>Left</span>
+	<!-- Group 3: Transform Controls -->
+	<div class="control-group">
+		<span class="control-label">Transform</span>
+		<div class="btn-group">
+			<button type="button" class="btn" onclick={onRotateLeft} title="Rotate Left 90° (L)">
+				<iconify-icon icon="mdi:rotate-left" width="20"></iconify-icon>
 			</button>
-			<button
-				class="btn btn-sm preset-tonal-surface flex-1"
-				onclick={() => imageEditorStore.rotate(90)}
-				title="Rotate Right (R)"
-			>
-				<iconify-icon icon="mdi:rotate-right" width="18"></iconify-icon>
-				<span>Right</span>
+			<button type="button" class="btn" onclick={onRotateRight} title="Rotate Right 90° (R)">
+				<iconify-icon icon="mdi:rotate-right" width="20"></iconify-icon>
 			</button>
+			<button type="button" class="btn" onclick={onFlipHorizontal} title="Flip Horizontal (F)">
+				<iconify-icon icon="mdi:flip-horizontal" width="20"></iconify-icon>
+			</button>
+			{#if onFlipVertical}
+				<button type="button" class="btn" onclick={onFlipVertical} title="Flip Vertical">
+					<iconify-icon icon="mdi:flip-vertical" width="20"></iconify-icon>
+				</button>
+			{/if}
 		</div>
-		<div class="flex gap-2">
-			<button
-				class="btn btn-sm preset-tonal-surface flex-1"
-				onclick={() => imageEditorStore.flipH()}
-				title="Flip Horizontal (F)"
-			>
-				<iconify-icon icon="mdi:flip-horizontal" width="18"></iconify-icon>
-				<span>Flip H</span>
-			</button>
-			<button
-				class="btn btn-sm preset-tonal-surface flex-1"
-				onclick={() => imageEditorStore.flipV()}
-			>
-				<iconify-icon icon="mdi:flip-vertical" width="18"></iconify-icon>
-				<span>Flip V</span>
-			</button>
+	</div>
+
+	<div class="control-group crop-values">
+		<span class="control-label">Exact values</span>
+		<span class="control-help">Drag corners or type the crop box values</span>
+		<div class="value-grid">
+			<label>
+				<span>X</span>
+				<input type="number" value={crop.x} min="0" oninput={(e) => updateCropField('x', (e.currentTarget as HTMLInputElement).value)} />
+			</label>
+			<label>
+				<span>Y</span>
+				<input type="number" value={crop.y} min="0" oninput={(e) => updateCropField('y', (e.currentTarget as HTMLInputElement).value)} />
+			</label>
+			<label>
+				<span>W</span>
+				<input type="number" value={crop.width} min="1" oninput={(e) => updateCropField('width', (e.currentTarget as HTMLInputElement).value)} />
+			</label>
+			<label>
+				<span>H</span>
+				<input type="number" value={crop.height} min="1" oninput={(e) => updateCropField('height', (e.currentTarget as HTMLInputElement).value)} />
+			</label>
 		</div>
 	</div>
 </div>
+
+<style>
+	.crop-controls {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem 1.5rem;
+		align-items: center;
+		justify-content: center;
+		width: 100%;
+		padding: 0.5rem;
+		background: transparent;
+		border: none;
+	}
+
+	.control-group {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
+	}
+
+	.control-label {
+		font-size: 0.65rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		color: #9ca3af;
+		white-space: nowrap;
+	}
+
+	.aspect-ratios {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem;
+	}
+
+	.aspect-btn {
+		display: flex;
+		gap: 0.35rem;
+		align-items: center;
+		height: 2rem;
+		padding: 0 0.75rem;
+		font-size: 0.7rem;
+		font-weight: 600;
+		color: #9ca3af;
+		white-space: nowrap;
+		cursor: pointer;
+		background: rgba(255, 255, 255, 0.05);
+		border: 1px solid transparent;
+		border-radius: 0.5rem;
+		transition: all 0.15s ease;
+	}
+
+	.aspect-btn:hover {
+		color: white;
+		background: rgba(255, 255, 255, 0.1);
+	}
+
+	.aspect-btn.active {
+		color: white;
+		background: #3b82f6;
+		border-color: #3b82f6;
+		box-shadow: 0 0 12px rgba(59, 130, 246, 0.25);
+	}
+
+	.btn-group {
+		display: flex;
+		gap: 0.25rem;
+		padding: 0.25rem;
+		background: rgba(255, 255, 255, 0.05);
+		border-radius: 0.5rem;
+	}
+
+	.btn-group .btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 2rem;
+		height: 2rem;
+		color: #9ca3af;
+		cursor: pointer;
+		border: none;
+		border-radius: 0.375rem;
+		background: transparent;
+		transition: all 0.15s ease;
+	}
+
+	.btn-group .btn:hover {
+		color: white;
+		background: rgba(255, 255, 255, 0.1);
+	}
+
+	.btn-group .btn.active {
+		color: white;
+		background: #3b82f6;
+	}
+
+	.crop-values {
+		align-items: flex-start;
+		flex-direction: column;
+	}
+
+	.control-help {
+		font-size: 0.65rem;
+		color: #6b7280;
+		max-width: 12rem;
+	}
+
+	.value-grid {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(3rem, 4.5rem));
+		gap: 0.5rem;
+	}
+
+	.value-grid label {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		font-size: 0.65rem;
+		font-weight: 600;
+		color: #9ca3af;
+	}
+
+	.value-grid input {
+		width: 100%;
+		padding: 0.35rem 0.5rem;
+		color: white;
+		background: rgba(255, 255, 255, 0.05);
+		border: 1px solid rgba(255, 255, 255, 0.12);
+		border-radius: 0.4rem;
+	}
+
+	@media (max-width: 768px) {
+		.crop-controls {
+			gap: 0.5rem 0.75rem;
+			justify-content: flex-start;
+			padding: 0.2rem 0;
+		}
+
+		.control-label {
+			display: none;
+		}
+
+		.control-group {
+			width: 100%;
+		}
+
+		.aspect-ratios {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			width: 100%;
+			padding-bottom: 0.1rem;
+		}
+
+		.btn-group {
+			width: fit-content;
+		}
+
+		.crop-values {
+			width: 100%;
+		}
+
+		.value-grid {
+			grid-template-columns: repeat(2, minmax(3rem, 1fr));
+		}
+	}
+</style>

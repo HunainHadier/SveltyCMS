@@ -4,86 +4,82 @@
 Professional fine-tune controls with presets and categories
 -->
 <script lang="ts">
-import type { Adjustments } from "./adjustments";
-import {
-	FILTER_PRESETS,
-	getAdjustmentConfig,
-	getAdjustmentsByCategory,
-} from "./adjustments";
+	import type { Adjustments } from './adjustments';
+	import { FILTER_PRESETS, getAdjustmentConfig, getAdjustmentsByCategory } from './adjustments';
 
-const {
-	activeAdjustment,
-	activeCategory = "basic",
-	value,
-	adjustments,
-	showPresets = false,
-	isComparing = false,
-	onChange,
-	onAdjustmentChange,
-	onCategoryChange,
-	onPresetApply,
-	onReset,
-	onCompareToggle,
-	onAutoAdjust,
-}: {
-	activeAdjustment: keyof Adjustments;
-	activeCategory?: string;
-	value: number;
-	adjustments?: Adjustments;
-	showPresets?: boolean;
-	isComparing?: boolean;
-	onChange: (value: number) => void;
-	onAdjustmentChange: (key: keyof Adjustments) => void;
-	onCategoryChange?: (category: string) => void;
-	onPresetApply?: (preset: string) => void;
-	onReset: () => void;
-	onCompareToggle?: () => void;
-	onAutoAdjust?: () => void;
-} = $props();
+	const {
+		activeAdjustment,
+		activeCategory = 'basic',
+		value,
+		adjustments,
+		showPresets = false,
+		isComparing = false,
+		onChange,
+		onAdjustmentChange,
+		onCategoryChange,
+		onPresetApply,
+		onReset,
+		onCompareToggle,
+		onAutoAdjust
+	}: {
+		activeAdjustment: keyof Adjustments;
+		activeCategory?: string;
+		value: number;
+		adjustments?: Adjustments;
+		showPresets?: boolean;
+		isComparing?: boolean;
+		onChange: (value: number) => void;
+		onAdjustmentChange: (key: keyof Adjustments) => void;
+		onCategoryChange?: (category: string) => void;
+		onPresetApply?: (preset: string) => void;
+		onReset: () => void;
+		onCompareToggle?: () => void;
+		onAutoAdjust?: () => void;
+	} = $props();
 
-const config = $derived(getAdjustmentConfig(activeAdjustment));
-const categories = ["basic", "tone", "color", "detail"] as const;
-const categoryIcons = {
-	basic: "mdi:tune-variant",
-	tone: "mdi:gradient-vertical",
-	color: "mdi:palette",
-	detail: "mdi:details",
-};
+	const config = $derived(getAdjustmentConfig(activeAdjustment));
+	const categories = ['basic', 'tone', 'color', 'detail'] as const;
+	const categoryIcons = {
+		basic: 'mdi:tune-variant',
+		tone: 'mdi:gradient-vertical',
+		color: 'mdi:palette',
+		detail: 'mdi:details'
+	};
 
-let showPresetsPanel = $state(false);
+	let showPresetsPanel = $state(false);
 
-function handleSliderInput(e: Event) {
-	const target = e.currentTarget as HTMLInputElement;
-	onChange(Number.parseInt(target.value, 10));
-}
-
-// Keyboard shortcuts
-function handleKeyDown(e: KeyboardEvent) {
-	if ((e.target as HTMLElement).tagName === "INPUT") {
-		return;
+	function handleSliderInput(e: Event) {
+		const target = e.currentTarget as HTMLInputElement;
+		onChange(Number.parseInt(target.value, 10));
 	}
 
-	switch (e.key) {
-		case "0":
-			e.preventDefault();
-			onReset();
-			break;
-		case "c":
-		case "C":
-			if (onCompareToggle) {
+	// Keyboard shortcuts
+	function handleKeyDown(e: KeyboardEvent) {
+		if ((e.target as HTMLElement).tagName === 'INPUT') {
+			return;
+		}
+
+		switch (e.key) {
+			case '0':
 				e.preventDefault();
-				onCompareToggle();
-			}
-			break;
-		case "a":
-		case "A":
-			if (e.shiftKey && onAutoAdjust) {
-				e.preventDefault();
-				onAutoAdjust();
-			}
-			break;
+				onReset();
+				break;
+			case 'c':
+			case 'C':
+				if (onCompareToggle) {
+					e.preventDefault();
+					onCompareToggle();
+				}
+				break;
+			case 'a':
+			case 'A':
+				if (e.shiftKey && onAutoAdjust) {
+					e.preventDefault();
+					onAutoAdjust();
+				}
+				break;
+		}
 	}
-}
 </script>
 
 <svelte:window onkeydown={handleKeyDown} />
@@ -96,6 +92,7 @@ function handleKeyDown(e: KeyboardEvent) {
 			<div class="category-tabs" role="tablist">
 				{#each categories as cat (cat)}
 					<button
+						type="button"
 						class="category-tab"
 						class:active={activeCategory === cat}
 						onclick={() => onCategoryChange(cat as 'basic' | 'tone' | 'color' | 'detail')}
@@ -112,7 +109,7 @@ function handleKeyDown(e: KeyboardEvent) {
 
 		<!-- Presets Button -->
 		{#if showPresets && onPresetApply}
-			<button class="btn btn-sm preset-outlined-surface-500" onclick={() => (showPresetsPanel = !showPresetsPanel)}>
+			<button type="button" class="btn btn-sm preset-outlined-surface-500" onclick={() => (showPresetsPanel = !showPresetsPanel)}>
 				<iconify-icon icon="mdi:magic-staff" width="16"></iconify-icon>
 				<span class="hidden sm:inline">Presets</span>
 			</button>
@@ -120,7 +117,7 @@ function handleKeyDown(e: KeyboardEvent) {
 
 		<!-- Auto Adjust -->
 		{#if onAutoAdjust}
-			<button class="btn btn-sm preset-outlined-primary-500" onclick={onAutoAdjust} title="Auto Adjust (Shift+A)">
+			<button type="button" class="btn btn-sm preset-outlined-primary-500" onclick={onAutoAdjust} title="Auto Adjust (Shift+A)">
 				<iconify-icon icon="mdi:auto-fix" width="16"></iconify-icon>
 				<span class="hidden sm:inline">Auto</span>
 			</button>
@@ -131,6 +128,7 @@ function handleKeyDown(e: KeyboardEvent) {
 		<!-- Compare Toggle -->
 		{#if onCompareToggle}
 			<button
+				type="button"
 				class="btn btn-sm"
 				class:preset-filled-primary-500={isComparing}
 				class:preset-outlined-surface-500={!isComparing}
@@ -145,13 +143,14 @@ function handleKeyDown(e: KeyboardEvent) {
 
 	<!-- Presets Panel (Horizontal Scroll) -->
 	{#if showPresetsPanel && onPresetApply}
-		<div class="presets-scroll-container">
+		<div class="presets-grid">
 			{#each FILTER_PRESETS as preset (preset.name)}
 				<button
+					type="button"
 					class="preset-card"
 					onclick={() => {
 						onPresetApply(preset.name);
-						// Don't close panel immediately for quick browsing
+						showPresetsPanel = false;
 					}}
 					title={preset.description}
 				>
@@ -171,6 +170,7 @@ function handleKeyDown(e: KeyboardEvent) {
 					{@const adjConfig = getAdjustmentConfig(adj.key)}
 					{@const hasChange = (adjustments?.[adj.key] ?? 0) !== 0}
 					<button
+						type="button"
 						class="adjustment-btn"
 						class:active={activeAdjustment === adj.key}
 						class:has-change={hasChange}
@@ -192,7 +192,7 @@ function handleKeyDown(e: KeyboardEvent) {
 			<div class="slider-title">
 				<span>{config?.label || 'Adjustment'}</span>
 				<div class="flex gap-2">
-					<button class="btn btn-icon btn-sm preset-outlined-surface-500" onclick={onReset} disabled={value === 0} title="Reset to 0">
+					<button type="button" class="btn btn-icon btn-sm preset-outlined-surface-500" onclick={onReset} disabled={value === 0} title="Reset to 0">
 						<iconify-icon icon="mdi:restore" width="16"></iconify-icon>
 					</button>
 				</div>
@@ -226,7 +226,7 @@ function handleKeyDown(e: KeyboardEvent) {
 	.finetune-controls {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: 0.75rem;
 		width: 100%;
 		padding: 0;
 		background: transparent;
@@ -237,18 +237,21 @@ function handleKeyDown(e: KeyboardEvent) {
 	.controls-header {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
+		gap: 0.375rem;
 		align-items: center;
+		padding-bottom: 0.35rem;
+		border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 	}
 
 	.category-tabs {
 		display: flex;
 		flex-wrap: nowrap;
-		gap: 0.25rem;
-		padding: 0.25rem;
+		gap: 0.2rem;
+		padding: 0.2rem;
 		overflow-x: auto;
-		background: rgba(0, 0, 0, 0.2);
-		border-radius: 9999px;
+		background: rgba(255, 255, 255, 0.04);
+		border: 1px solid rgba(255, 255, 255, 0.08);
+		border-radius: 0.95rem;
 	}
 
 	.category-tab {
@@ -256,7 +259,7 @@ function handleKeyDown(e: KeyboardEvent) {
 		gap: 0.5rem;
 		align-items: center;
 		justify-content: center;
-		padding: 0.375rem 1rem;
+		padding: 0.3rem 0.85rem;
 		font-size: 0.75rem;
 		font-weight: 600;
 		color: #9ca3af;
@@ -274,23 +277,24 @@ function handleKeyDown(e: KeyboardEvent) {
 
 	.category-tab.active {
 		color: white;
-		background: #3b82f6; /* Primary-500 */
+		background: linear-gradient(180deg, rgba(113, 103, 76, 0.95), rgba(84, 74, 51, 0.95));
+		border: 1px solid rgba(212, 190, 136, 0.35);
 		box-shadow:
-			0 4px 6px -1px rgba(0, 0, 0, 0.1),
-			0 2px 4px -1px rgba(0, 0, 0, 0.06);
+			0 4px 12px rgba(0, 0, 0, 0.18),
+			inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 	}
 
 	/* Controls Container */
 	.controls-container {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: 0.75rem;
 	}
 
 	@media (min-width: 1024px) {
 		.controls-container {
-			flex-direction: row;
-			align-items: flex-start;
+			flex-direction: column;
+			align-items: stretch;
 		}
 	}
 
@@ -298,13 +302,13 @@ function handleKeyDown(e: KeyboardEvent) {
 	.adjustments-scroll {
 		flex: 1;
 		width: 100%;
-		padding-bottom: 0.25rem;
+		padding-bottom: 0.1rem;
 		overflow-x: auto;
 	}
 
 	.adjustments-grid {
 		display: flex;
-		gap: 0.5rem;
+		gap: 0.4rem;
 		min-width: max-content;
 	}
 
@@ -314,8 +318,8 @@ function handleKeyDown(e: KeyboardEvent) {
 		flex-direction: column;
 		gap: 0.5rem;
 		align-items: center;
-		min-width: 72px;
-		padding: 0.75rem;
+		min-width: 68px;
+		padding: 0.65rem;
 		color: #9ca3af;
 		cursor: pointer;
 		background: rgba(255, 255, 255, 0.03);
@@ -332,10 +336,10 @@ function handleKeyDown(e: KeyboardEvent) {
 	}
 
 	.adjustment-btn.active {
-		color: #60a5fa;
-		background: rgba(59, 130, 246, 0.2); /* Primary with opacity */
-		border-color: #3b82f6;
-		box-shadow: 0 0 15px rgba(59, 130, 246, 0.2);
+		color: #f6efe0;
+		background: linear-gradient(180deg, rgba(125, 107, 76, 0.9), rgba(88, 75, 54, 0.92));
+		border-color: rgba(209, 188, 145, 0.35);
+		box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18);
 	}
 
 	.adjustment-btn.has-change {
@@ -343,7 +347,7 @@ function handleKeyDown(e: KeyboardEvent) {
 	}
 
 	.adjustment-label {
-		font-size: 0.7rem;
+		font-size: 0.68rem;
 		font-weight: 600;
 		line-height: 1.2;
 		color: rgb(var(--color-surface-700) / 1);
@@ -379,24 +383,24 @@ function handleKeyDown(e: KeyboardEvent) {
 
 	@media (min-width: 1024px) {
 		.slider-section {
-			width: 300px;
+			width: 100%;
 		}
 	}
 
 	.slider-wrapper {
 		display: flex;
-		gap: 0.75rem;
+		gap: 0.6rem;
 		align-items: center;
-		height: 3rem; /* Taller for easier touch */
-		padding: 0.25rem 0.75rem;
-		background: rgb(var(--color-surface-50) / 0.5);
-		border: 1px solid rgb(var(--color-surface-200) / 1);
+		height: 2.75rem;
+		padding: 0.2rem 0.65rem;
+		background: rgba(255, 255, 255, 0.04);
+		border: 1px solid rgba(255, 255, 255, 0.08);
 		border-radius: 9999px; /* Taller for easier touch */
 	}
 
 	:global(.dark) .slider-wrapper {
-		background: rgb(var(--color-surface-900) / 0.5);
-		border-color: rgb(var(--color-surface-700) / 1);
+		background: rgba(255, 255, 255, 0.04);
+		border-color: rgba(255, 255, 255, 0.08);
 	}
 
 	.slider-track-container {
@@ -416,18 +420,18 @@ function handleKeyDown(e: KeyboardEvent) {
 		appearance: none;
 		cursor: pointer;
 		outline: none;
-		background: rgb(var(--color-surface-300) / 1);
+		background: rgba(255, 255, 255, 0.18);
 		border-radius: 3px;
 	}
 
 	:global(.dark) .slider {
-		background: rgb(var(--color-surface-600) / 1);
+		background: rgba(255, 255, 255, 0.18);
 	}
 
 	.slider::-webkit-slider-thumb {
-		width: 24px;
-		height: 24px;
-		margin-top: -9px; /* Centering */
+		width: 22px;
+		height: 22px;
+		margin-top: -8px;
 		-webkit-appearance: none;
 		appearance: none;
 		cursor: pointer;
@@ -452,9 +456,9 @@ function handleKeyDown(e: KeyboardEvent) {
 	}
 
 	.slider-value {
-		min-width: 2.5rem;
+		min-width: 2.2rem;
 		font-family: monospace;
-		font-size: 0.875rem;
+		font-size: 0.8rem;
 		font-weight: 600;
 		color: rgb(var(--color-surface-500) / 1);
 		text-align: right;
@@ -464,17 +468,12 @@ function handleKeyDown(e: KeyboardEvent) {
 		color: rgb(var(--color-primary-500) / 1);
 	}
 
-	.presets-scroll-container {
-		display: flex;
-		gap: 0.75rem;
+	.presets-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(4.75rem, 1fr));
+		gap: 0.5rem;
 		width: 100%;
-		padding: 0.5rem 0.25rem;
-		overflow-x: auto;
-		scrollbar-width: none; /* Firefox */
-	}
-
-	.presets-scroll-container::-webkit-scrollbar {
-		display: none; /* Chrome/Safari */
+		padding: 0.25rem 0.1rem;
 	}
 
 	.preset-card {
@@ -482,7 +481,8 @@ function handleKeyDown(e: KeyboardEvent) {
 		flex-direction: column;
 		gap: 0.5rem;
 		align-items: center;
-		min-width: 4.5rem;
+		min-width: 0;
+		width: 100%;
 		cursor: pointer;
 		background: transparent;
 		border: none;
@@ -499,8 +499,8 @@ function handleKeyDown(e: KeyboardEvent) {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 3.5rem;
-		height: 3.5rem;
+		width: 3rem;
+		height: 3rem;
 		color: white;
 		background: rgba(255, 255, 255, 0.1);
 		border: 1px solid rgba(255, 255, 255, 0.1);
@@ -514,7 +514,7 @@ function handleKeyDown(e: KeyboardEvent) {
 	}
 
 	.preset-name {
-		font-size: 0.7rem;
+		font-size: 0.66rem;
 		font-weight: 500;
 		color: #9ca3af;
 		text-align: center;
@@ -525,6 +525,68 @@ function handleKeyDown(e: KeyboardEvent) {
 	}
 
 	.btn {
-		height: 2rem; /* Ensure accessibility */
+		height: 1.9rem;
+	}
+
+	@media (max-width: 640px) {
+		.finetune-controls {
+			gap: 0.55rem;
+		}
+
+		.controls-header {
+			align-items: stretch;
+			gap: 0.3rem;
+		}
+
+		.category-tabs {
+			width: 100%;
+			padding: 0.15rem;
+		}
+
+		.presets-grid {
+			grid-template-columns: repeat(auto-fit, minmax(4.25rem, 1fr));
+		}
+
+		.adjustments-scroll {
+			overflow-x: visible;
+		}
+
+		.adjustments-grid {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 0.45rem;
+			min-width: 0;
+			width: 100%;
+		}
+
+		.adjustment-btn {
+			min-width: 58px;
+			padding: 0.55rem 0.45rem;
+			border-radius: 0.9rem;
+		}
+
+		.adjustment-label {
+			font-size: 0.6rem;
+		}
+
+		.slider-wrapper {
+			height: 2.4rem;
+			padding-inline: 0.55rem;
+		}
+
+		.slider {
+			height: 5px;
+		}
+
+		.slider::-webkit-slider-thumb {
+			width: 18px;
+			height: 18px;
+			margin-top: -6px;
+		}
+
+		.slider::-moz-range-thumb {
+			width: 18px;
+			height: 18px;
+		}
 	}
 </style>

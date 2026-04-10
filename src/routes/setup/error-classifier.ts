@@ -1,325 +1,357 @@
 /**
- * @file src/routes/setup/error-classifier.ts
- * @description
- * Intelligent error classification and mapping for the Setup Wizard.
- * Translates low-level database and system errors into actionable user feedback.
- *
- * Responsibilities include:
- * - Parsing structured error objects from multiple database adapters.
- * - Identifying specific failure modes (auth, networking, DNS, Atlas-specific).
- * - Generating user-friendly troubleshooting suggestions.
- * - Protecting internal stack traces from direct exposure in the UI.
- *
- * ### Features:
- * - multi-adapter error normalization
- * - MongoDB Atlas-specific heuristics
- * - structured classification payloads
- * - localized error message mapping
- * - safe recursive error decomposition
+ * @file src/routes/setup/errorClassifier.ts
+ * @description Helper functions to classify and format database connection errors for the setup wizard UI.
  */
 
-import { logger } from "@utils/logger.server";
-
-export type DbErrorClassification =
-  | "CONNECTION_REFUSED"
-  | "AUTH_FAILED"
-  | "DB_NOT_FOUND"
-  | "HOST_UNREACHABLE"
-  | "INVALID_CONFIG"
-  | "DRIVER_MISSING"
-  | "PERMISSION_DENIED"
-  | "UNKNOWN";
+import { logger } from '@utils/logger.server';
 
 export interface ClassifiedError {
-  classification: DbErrorClassification;
-  userFriendly: string;
-  hint?: string;
-  raw: string;
+	classification: string;
+	raw: string;
+	userFriendly: string;
 }
 
-/**
- * Custom error class used during the setup wizard to provide
- * structured feedback to the frontend.
- */
-export class SetupDatabaseError extends Error {
-  public readonly classification: DbErrorClassification;
-  public readonly hint?: string;
-  public readonly userFriendly: string;
-  public readonly details?: unknown;
-
-  constructor(classified: ClassifiedError, originalError?: unknown) {
-    // Use the user-friendly message as the primary error message
-    super(classified.userFriendly);
-    this.name = "SetupDatabaseError";
-    this.classification = classified.classification;
-    this.userFriendly = classified.userFriendly;
-    this.hint = classified.hint;
-
-    // Preserve original error details for server-side logging
-    if (originalError) {
-      this.cause = originalError;
-      // Extract specifics if available (e.g., MongoDB error codes)
-      this.details =
-        originalError instanceof Error
-          ? {
-              message: originalError.message,
-              name: originalError.name,
-              stack: process.env.NODE_ENV === "development" ? originalError.stack : undefined,
-            }
-          : originalError;
-    }
-
-    // Ensure proper stack trace
-    if (Error.captureStackTrace) {
-      Error.captureStackTrace(this, SetupDatabaseError);
-    }
-  }
-
-  /**
-   * Sanitizes the error for transmission to the client.
-   * Excludes sensitive details like internal stack traces.
-   */
-  public toClientPayload() {
-    return {
-      success: false,
-      error: this.userFriendly,
-      classification: this.classification,
-      hint: this.hint,
-      // We only send dbDoesNotExist flag for specific classification to trigger UI modals
-      dbDoesNotExist: this.classification === "DB_NOT_FOUND",
-    };
-  }
-
-  /**
-   * Static helper to wrap any error into a SetupDatabaseError using a classifier.
-   */
-  public static fromError(
-    error: unknown,
-    classifier: (err: unknown) => ClassifiedError,
-  ): SetupDatabaseError {
-    if (error instanceof SetupDatabaseError) return error;
-    return new SetupDatabaseError(classifier(error), error);
-  }
-}
-
-export interface ClassifyContext {
-  isSrv?: boolean;
-  host?: string;
-  name?: string;
-}
-
-/**
- * Pure function that inspects a raw error and returns a structured ClassifiedError.
- * No side effects, easy to test.
- */
 export function classifyDatabaseError(
-  err: unknown,
-  context: ClassifyContext = {},
+	err: unknown,
+	engine: 'mongodb' | 'postgres' | 'mysql' | 'sqlite',
+	dbConfig?: { user?: string; password?: string; host?: string }
 ): ClassifiedError {
-  // Better extraction of raw error message - try to find the "real" error in details
-  let raw = "";
-  if (err instanceof Error) {
-    raw = err.message;
-  } else if (typeof err === "object" && err !== null) {
-    const msg = (err as any).message;
-    const details = (err as any).details;
-    // If message is just a generic "Failed to..." prefix, prioritize the specific details
-    if (msg && details && typeof details === "string" && String(msg).includes("Failed to")) {
-      raw = details;
-    } else {
-      raw = `${msg || ""} ${typeof details === "string" ? details : ""}`.trim();
-    }
-    if (!raw) raw = String(err);
-  } else {
-    raw = String(err);
-  }
+	const raw = err instanceof Error ? err.message : String(err);
+	const lower = raw.toLowerCase();
+	const code = (err as { code?: string | number })?.code ?? '';
 
-  const lower = raw.toLowerCase();
+	// Log the raw error for debugging
+	logger.error('🔍 Classifying database error:', { raw, lower, code, engine });
 
-  // Try to find a code at multiple levels (top level, or nested in structured responses)
-  const code =
-    (err as { code?: string | number })?.code ??
-    (err as { originalCode?: string | number })?.originalCode ??
-    "";
+	// 🎯 MongoDB Atlas specific errors (check first for most specific errors)
+	if (engine === 'mongodb' && dbConfig?.host && /^([a-zA-Z0-9-]+\.)*mongodb\.net$/.test(dbConfig.host.split(':')[0])) {
+		// TLS/SSL errors for Atlas
+		if (/tls|ssl|certificate|self[- ]?signed/i.test(lower)) {
+			return {
+				classification: 'atlas_tls_error',
+				raw,
+				userFriendly:
+					'MongoDB Atlas TLS/SSL connection error. This usually happens due to: 1) Network firewall blocking the connection, 2) Outdated Node.js TLS configuration, or 3) Certificate validation issues. Try adding "retryWrites=true&w=majority" to your connection options, or check your Node.js version (requires Node.js 18+, 20+, or 24+).'
+			};
+		}
+		// Common Atlas-specific issues
+		if (/ip.*whitelist|ip.*not.*allowed|network.*access|not.*authorized.*from.*ip/i.test(lower)) {
+			return {
+				classification: 'atlas_ip_whitelist',
+				raw,
+				userFriendly:
+					'Your IP address is not whitelisted in MongoDB Atlas. Go to Network Access in your Atlas dashboard and add your current IP address (0.0.0.0/0 for testing, or your specific IP for production).'
+			};
+		}
+		if (/cluster.*not.*found|hostname.*not.*found|srv.*lookup.*failed/i.test(lower)) {
+			return {
+				classification: 'atlas_cluster_not_found',
+				raw,
+				userFriendly: 'MongoDB Atlas cluster not found. Please check your connection string and ensure the cluster name is correct.'
+			};
+		}
+		if (/user.*not.*found|authentication.*failed.*user/i.test(lower)) {
+			return {
+				classification: 'atlas_user_not_found',
+				raw,
+				userFriendly:
+					'Database user not found in Atlas. Go to Database Access in your Atlas dashboard and create a database user with read/write permissions.'
+			};
+		}
+	}
 
-  // Log for server-side troubleshooting with more details
-  logger.error("🔍 Classifying database error:", {
-    code,
-    originalCode: (err as any)?.originalCode,
-    message: raw,
-    context,
-  });
+	// 🔍 Authentication patterns (most specific first)
+	if (/authentication failed|auth.*fail|bad auth|authentication.*error/i.test(lower)) {
+		return {
+			classification: 'authentication_failed',
+			raw,
+			userFriendly: 'Authentication failed. Please check your username and password.'
+		};
+	}
+	if (/user.*not found|username.*not found|no.*user/i.test(lower)) {
+		return {
+			classification: 'user_not_found',
+			raw,
+			userFriendly: 'User not found. Please check your username.'
+		};
+	}
+	if (/wrong.*password|incorrect.*password|password.*incorrect|bad.*password/i.test(lower)) {
+		return {
+			classification: 'wrong_password',
+			raw,
+			userFriendly: 'Incorrect password. Please check your password.'
+		};
+	}
+	if (/no.*password|password.*required|password.*missing/i.test(lower)) {
+		return {
+			classification: 'password_required',
+			raw,
+			userFriendly: 'Password required. Please provide a password for this user.'
+		};
+	}
+	if (/command.*failed.*authentication|operation.*failed.*authentication|not.*authorized.*command|command.*not.*authorized/i.test(lower)) {
+		return {
+			classification: 'auth_required',
+			raw,
+			userFriendly: 'Authentication required. This database instance requires a username and password.'
+		};
+	}
+	if (/credentials.*required|authentication.*required|auth.*required|must.*authenticate/i.test(lower)) {
+		return {
+			classification: 'credentials_required',
+			raw,
+			userFriendly: 'Authentication required. Please provide your username and password.'
+		};
+	}
+	if (/not authorized|unauthorized|permission.*denied/i.test(lower)) {
+		return {
+			classification: 'not_authorized',
+			raw,
+			userFriendly: 'Not authorized. The user may lack necessary permissions for this database.'
+		};
+	}
+	if (/access.*denied|command.*not allowed|not allowed/i.test(lower)) {
+		return {
+			classification: 'access_denied',
+			raw,
+			userFriendly: 'Access denied. The user lacks permission to perform this operation.'
+		};
+	}
 
-  // 1. Connection Refused / Host Unreachable
-  if (
-    code === "ECONNREFUSED" ||
-    code === "DB_CONNECTION_FAILED" ||
-    lower.includes("connection refused") ||
-    lower.includes("failed to connect to server") ||
-    lower.includes("enotfound") ||
-    lower.includes("econnrefused")
-  ) {
-    const hostHint =
-      context.host === "localhost" || context.host === "127.0.0.1"
-        ? "Check if your database service is running locally. If using Docker, ensure the container is up and you are using the correct network gateway."
-        : `Check if host "${context.host}" is correct and reachable through your network/firewall.`;
+	// 🔍 Connection errors
+	if (/econnrefused|connection refused/i.test(lower) || code === 'ECONNREFUSED') {
+		return {
+			classification: 'connection_refused',
+			raw,
+			userFriendly: 'Connection refused. The database server may be down or unreachable.'
+		};
+	}
+	if (/enotfound|getaddrinfo|dns.*fail|host.*not.*found/i.test(lower) || code === 'ENOTFOUND') {
+		return {
+			classification: 'dns_not_found',
+			raw,
+			userFriendly: 'Host not found. Please check your hostname or IP address.'
+		};
+	}
+	if (/timed out|timeout|server selection timed out/i.test(lower)) {
+		return {
+			classification: 'timeout',
+			raw,
+			userFriendly: 'Connection timeout. Please check your connection and try again.'
+		};
+	}
+	if (/network.*error|network.*unreachable/i.test(lower)) {
+		return {
+			classification: 'network_error',
+			raw,
+			userFriendly: 'Network error. Please check your connection.'
+		};
+	}
 
-    return {
-      classification: "CONNECTION_REFUSED",
-      userFriendly: "The database server refused the connection.",
-      hint: `1. Verify the database service is running.\n2. ${hostHint}\n3. Check if the port matches the database configuration.`,
-      raw,
-    };
-  }
+	// 🔍 TLS/SSL errors
+	if (/tls|ssl|certificate/i.test(lower)) {
+		return {
+			classification: 'tls_error',
+			raw,
+			userFriendly: 'TLS/SSL connection error. Please check your connection security settings.'
+		};
+	}
 
-  if (code === "ENOTFOUND" || lower.includes("getaddrinfo enotfound")) {
-    return {
-      classification: "HOST_UNREACHABLE",
-      userFriendly: "Database host could not be found.",
-      hint: `1. Check your hostname for typos: "${context.host}".\n2. Verify your DNS settings or internet connection.\n3. If using MongoDB Atlas, ensure you are using the full cluster URI.`,
-      raw,
-    };
-  }
+	// 🔍 URI/Connection string errors
+	if (/uri malformed|invalid connection string|must begin with|invalid scheme/i.test(lower)) {
+		return {
+			classification: 'invalid_uri',
+			raw,
+			userFriendly: 'Invalid connection string format. Please check your connection URI.'
+		};
+	}
+	if (/unable to parse|invalid port|port.*invalid/i.test(lower)) {
+		return {
+			classification: 'invalid_port',
+			raw,
+			userFriendly: 'Invalid port number. Please check your port configuration.'
+		};
+	}
+	if (/invalid hostname|hostname.*invalid/i.test(lower)) {
+		return {
+			classification: 'invalid_hostname',
+			raw,
+			userFriendly: 'Invalid hostname. Please check your host configuration.'
+		};
+	}
 
-  // 1.5. Timeout / Network Unreachable
-  if (
-    lower.includes("timeout") ||
-    lower.includes("timed out") ||
-    lower.includes("network is unreachable") ||
-    lower.includes("etimedout") ||
-    code === "ETIMEDOUT"
-  ) {
-    return {
-      classification: "CONNECTION_REFUSED",
-      userFriendly: "Database connection timed out or network is unreachable.",
-      hint: "1. Check your internet connection.\n2. Verify if the database server is under heavy load.\n3. Ensure your firewall isn't blocking the connection.",
-      raw,
-    };
-  }
+	// 🔍 Database-specific errors
+	if (/database.*not found|db.*not found/i.test(lower)) {
+		return {
+			classification: 'database_not_found',
+			raw,
+			userFriendly: 'Database not found. The database may not exist or you may lack permission to access it.'
+		};
+	}
 
-  // 2. Authentication Failures
-  if (
-    lower.includes("auth failed") ||
-    lower.includes("authentication failed") ||
-    lower.includes("requires authentication") ||
-    lower.includes("bad auth") ||
-    lower.includes("not authorized") ||
-    lower.includes("access denied") ||
-    code === 18 || // MongoDB Auth failed
-    code === "28P01" || // Postgres invalid_password
-    code === 13 // MongoDB NotAuthorized
-  ) {
-    let userFriendly = "Database authentication failed.";
+	// 🔍 Engine-specific refinements
+	switch (engine) {
+		case 'mongodb':
+			// MongoDB-specific patterns
+			if (/replica set|replicaset/i.test(lower)) {
+				return {
+					classification: 'replica_set_error',
+					raw,
+					userFriendly: 'Replica set configuration error. Please check your MongoDB cluster setup.'
+				};
+			}
+			if (/server.*selection.*error|no.*server.*available/i.test(lower)) {
+				return {
+					classification: 'server_selection_error',
+					raw,
+					userFriendly: 'Server selection failed. The MongoDB server may be unreachable.'
+				};
+			}
+			if (/sasl.*authentication|sasl.*auth.*fail|sasl.*error/i.test(lower)) {
+				return {
+					classification: 'sasl_auth_error',
+					raw,
+					userFriendly: 'SASL authentication failed. Please check your credentials and authentication method.'
+				};
+			}
+			if (/authentication.*database|authsource|auth.*source/i.test(lower)) {
+				return {
+					classification: 'auth_database_error',
+					raw,
+					userFriendly: 'Authentication database error. Please check your authentication source configuration.'
+				};
+			}
+			// Check for common MongoDB connection failures when auth is likely required
+			if (
+				/connection.*failed|server.*not.*available|could.*not.*connect/i.test(lower) &&
+				dbConfig &&
+				!dbConfig.user &&
+				!dbConfig.password &&
+				(dbConfig.host === 'localhost' || dbConfig.host === '127.0.0.1')
+			) {
+				return {
+					classification: 'likely_auth_required',
+					raw,
+					userFriendly: 'Connection failed. If your MongoDB instance requires authentication, please provide a username and password.'
+				};
+			}
+			if (/mongo|mongoose/i.test(lower)) {
+				return {
+					classification: 'mongodb_error',
+					raw,
+					userFriendly: 'MongoDB server error. Please check your connection settings and database configuration.'
+				};
+			}
+			break;
 
-    if (lower.includes("requires authentication")) {
-      userFriendly =
-        "The database requires authentication, but no username/password was provided or they are incorrect.";
-    } else if (lower.includes("not authorized") || lower.includes("access denied")) {
-      userFriendly = `The provided user does not have permission to access the "${context.name}" database.`;
-    } else if (lower.includes("bad auth") || lower.includes("auth failed")) {
-      userFriendly = "Invalid database username or password.";
-    }
+		case 'postgres':
+			// PostgreSQL error codes
+			if (code === '28P01') {
+				return {
+					classification: 'authentication_failed',
+					raw,
+					userFriendly: 'Authentication failed. Please check your username and password.'
+				};
+			}
+			if (code === '3D000') {
+				return {
+					classification: 'database_not_found',
+					raw,
+					userFriendly: 'Database not found. Please check your database name.'
+				};
+			}
+			if (code === '28000') {
+				return {
+					classification: 'auth_required',
+					raw,
+					userFriendly: 'Authentication required. Please provide valid credentials.'
+				};
+			}
+			break;
 
-    const srvNote = context.isSrv
-      ? 'Note: SRV connections often require the "admin" database as the auth source.'
-      : "";
-    return {
-      classification: "AUTH_FAILED",
-      userFriendly,
-      hint: `1. Double-check your username and password.\n2. Verify if the user has permissions for the "${context.name}" database.\n3. ${srvNote}`,
-      raw,
-    };
-  }
+		case 'mysql':
+			// MySQL error codes and patterns
+			if (code === 'ER_ACCESS_DENIED_ERROR' || /access denied/i.test(lower)) {
+				return {
+					classification: 'authentication_failed',
+					raw,
+					userFriendly: 'Authentication failed. Please check your username and password.'
+				};
+			}
+			if (code === 'ER_DBACCESS_DENIED_ERROR') {
+				return {
+					classification: 'not_authorized',
+					raw,
+					userFriendly:
+						'Access denied to database. The user has a valid password but lacks permission to access this specific database. Please GRANT permissions or ensure the database exists.'
+				};
+			}
+			if (code === 'ER_BAD_DB_ERROR' || /unknown database/i.test(lower)) {
+				return {
+					classification: 'database_not_found',
+					raw,
+					userFriendly: 'Database not found. Please check your database name.'
+				};
+			}
+			break;
 
-  // 2.5 Atlas Specific / IP Whitelisting
-  if (lower.includes("atlas") || lower.includes("whitelist") || lower.includes("ip address")) {
-    return {
-      classification: "CONNECTION_REFUSED",
-      userFriendly: "Connection rejected by MongoDB Atlas.",
-      hint: '1. Ensure your current IP address is added to the "Network Access" whitelist in MongoDB Atlas.\n2. Check if your Atlas cluster is currently active.',
-      raw,
-    };
-  }
+		case 'sqlite':
+			// SQLite patterns
+			if (/no such file|file.*not.*found/i.test(lower)) {
+				return {
+					classification: 'file_not_found',
+					raw,
+					userFriendly: 'Database file not found. Please check the file path.'
+				};
+			}
+			if (/permission.*denied|access.*denied/i.test(lower)) {
+				return {
+					classification: 'permission_denied',
+					raw,
+					userFriendly: 'Permission denied. Please check file permissions.'
+				};
+			}
+			break;
+	}
 
-  // 2.6 SSL/TLS Issues
-  if (lower.includes("ssl") || lower.includes("tls") || lower.includes("certificate")) {
-    return {
-      classification: "INVALID_CONFIG",
-      userFriendly: "Database SSL/TLS handshake failed.",
-      hint: "1. Check if the database requires a secure connection.\n2. Verify if you need to provide a CA certificate.\n3. For MongoDB Atlas, ensure you are using the correct connection string format.",
-      raw,
-    };
-  }
+	// 🔍 Generic catch-all patterns
+	if (/auth|authentication|credential|password|username|user.*name/i.test(lower)) {
+		return {
+			classification: 'auth_general',
+			raw,
+			userFriendly: 'Authentication issue detected. Please check your username and password, or verify if authentication is required.'
+		};
+	}
 
-  // 3. Database Not Found
-  if (
-    (lower.includes("database") &&
-      (lower.includes("not found") ||
-        lower.includes("unknown") ||
-        lower.includes("does not exist") ||
-        lower.includes("no such database"))) ||
-    code === "3D000" // Postgres database_does_not_exist
-  ) {
-    return {
-      classification: "DB_NOT_FOUND",
-      userFriendly: `The database "${context.name}" was not found.`,
-      hint: `1. Check for typos in the database name.\n2. SveltyCMS can attempt to create it for you—would you like to try?`,
-      raw,
-    };
-  }
+	// 🔍 Special case: Check if this might be an auth-required scenario
+	if (dbConfig && !dbConfig.user && !dbConfig.password) {
+		// No credentials provided - check for patterns that suggest auth is required
+		if (/connection.*failed|server.*not.*available|could.*not.*connect|failed.*to.*connect/i.test(lower)) {
+			if (dbConfig.host === 'localhost' || dbConfig.host === '127.0.0.1') {
+				return {
+					classification: 'likely_auth_required',
+					raw,
+					userFriendly: 'Connection failed. Your local MongoDB instance may require authentication. Please provide a username and password.'
+				};
+			}
+			return {
+				classification: 'likely_auth_required',
+				raw,
+				userFriendly: 'Connection failed. This database server likely requires authentication. Please provide a username and password.'
+			};
+		}
+	}
 
-  // 4. Missing Drivers / Dependencies
-  if (lower.includes("cannot find module") || lower.includes("driver not found")) {
-    return {
-      classification: "DRIVER_MISSING",
-      userFriendly: "Required database driver is not installed.",
-      hint: '1. Click "Install Missing Drivers" in the UI.\n2. Or run `npm install <driver-name>` in your terminal.\n3. Restart the development server.',
-      raw,
-    };
-  }
-
-  // 5. Permission Denied
-  if (lower.includes("permission denied") || lower.includes("eacces") || code === "EACCES") {
-    return {
-      classification: "PERMISSION_DENIED",
-      userFriendly: "Access to the database was denied by the OS.",
-      hint: "1. Check file permissions if using SQLite.\n2. Ensure the system user running SveltyCMS has read/write access to the database folder.",
-      raw,
-    };
-  }
-
-  // 6. SQLite Specifics
-  if (lower.includes("sqlite_cantopen")) {
-    return {
-      classification: "INVALID_CONFIG",
-      userFriendly: "Cannot open SQLite database file.",
-      hint: "1. Ensure the directory path exists.\n2. Check if the path is absolute or relative to the project root.",
-      raw,
-    };
-  }
-
-  // Fallback for everything else
-  return {
-    classification: "UNKNOWN",
-    userFriendly: `Unexpected Database Error: ${raw}`,
-    hint: "Check the server logs for the full stack trace and technical details.",
-    raw,
-  };
-}
-
-/**
- * Maps a generic DbErrorClassification to a short UI banner message.
- */
-export function getBannerForClassification(classification: DbErrorClassification): string {
-  const banners: Record<DbErrorClassification, string> = {
-    CONNECTION_REFUSED: "Server unreachable",
-    AUTH_FAILED: "Invalid credentials",
-    DB_NOT_FOUND: "Database missing",
-    HOST_UNREACHABLE: "Host not found",
-    INVALID_CONFIG: "Configuration error",
-    DRIVER_MISSING: "Drivers required",
-    PERMISSION_DENIED: "Permission denied",
-    UNKNOWN: "Connection error",
-  };
-  return banners[classification] || banners.UNKNOWN;
+	// 🔍 Fallback
+	logger.warn('Unclassified database error - providing raw error:', {
+		raw,
+		lower,
+		code,
+		engine
+	});
+	return {
+		classification: 'unknown',
+		raw,
+		userFriendly: `Database connection failed: ${raw}`
+	};
 }

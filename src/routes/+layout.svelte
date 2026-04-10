@@ -1,301 +1,232 @@
 <!--
-@file src/routes/+layout.svelte
-@component
-**Global Root Layout**: The primary entry point for the entire application.
+ @file src/routes/+layout.svelte
+ @component
+ **Global layout for the entire application**
 
-This layout initializes the most critical global states (i18n, Theme, Settings).
-
-### Responsibilities:
-- Paraglide i18n initialization and language bridging.
-- Skeleton v4 global UI components (Toasts, Modals).
-- WebMCP Support for peripheral tool registration.
-- Zero-latency content system hydration and SSE start.
-
-### Next Steps & Options:
-- Navigate to dashboard or collection views.
-- Access global search (Mod+K).
-- Change site-wide theme or language.
--->
+ ### Features
+ - Paraglide i18n integration
+ - Theme Management
+ - Skeleton v4 Toasts & Modals
+ - WebMCP Support
+ - Flash Messaging
+ -->
 
 <script lang="ts">
-// Selected theme
-import "../app.css";
-// Register Iconify custom element globally
-import "iconify-icon";
+	// Selected theme
+	import '../app.css';
+	// Register Iconify custom element globally
+	import 'iconify-icon';
 
-import { onMount, untrack } from "svelte";
-import { browser } from "$app/environment";
-import { page } from "$app/state";
-import { beforeNavigate, afterNavigate } from "$app/navigation";
+	import { onMount, untrack } from 'svelte';
+	import { browser } from '$app/environment';
+	import { page } from '$app/state';
+	import { beforeNavigate, afterNavigate } from '$app/navigation';
 
-// WebMCP Support (Polyfill + Plugin)
-import "@mcp-b/webmcp-polyfill";
+	// WebMCP Support (Polyfill + Plugin)
+	import '@mcp-b/webmcp-polyfill';
 
-// Components
-import DialogManager from "@src/components/system/dialog-manager.svelte";
-import ToastContainer from "@src/components/toast-container.svelte";
-// Paraglide locale bridge
-import {
-	locales as availableLocales,
-	getLocale,
-	setLocale,
-} from "@src/paraglide/runtime";
-import CookieConsent from "@src/plugins/cookie-consent/cookie-consent.svelte";
-import { initWebMCP } from "@src/plugins/webmcp/index";
-// Global Settings
-import { initPublicEnv, publicEnv } from "@src/stores/global-settings.svelte";
-import {
-	globalLoadingStore,
-	loadingOperations,
-} from "@src/stores/loading-store.svelte";
-// Skeleton v4
-import { app } from "@src/stores/store.svelte.ts";
-import { toast } from "@src/stores/toast.svelte.ts";
-// Theme management
-import {
-	initializeDarkMode,
-	initializeThemeStore,
-	themeStore,
-} from "@src/stores/theme-store.svelte";
+	// Components
+	import DialogManager from '@src/components/system/dialog-manager.svelte';
+	import ToastContainer from '@src/components/toast-container.svelte';
+	// Paraglide locale bridge
+	import { locales as availableLocales, getLocale, setLocale } from '@src/paraglide/runtime';
+	import CookieConsent from '@src/plugins/cookie-consent/cookie-consent.svelte';
+	import { initWebMCP } from '@src/plugins/webmcp/index';
+	// Global Settings
+	import { initPublicEnv, publicEnv } from '@src/stores/global-settings.svelte';
+	// Skeleton v4
+	import { app } from '@src/stores/store.svelte.ts';
+	import { toast } from '@src/stores/toast.svelte.ts';
+	// Theme management
+	import { initializeDarkMode, initializeThemeStore, themeStore } from '@src/stores/theme-store.svelte';
 
-// Components
-// import TokenPicker from '@components/token-picker.svelte';
+	// Components
+	// import TokenPicker from '@components/token-picker.svelte';
 
-// Props
-interface Props {
-	children?: import("svelte").Snippet;
-}
-const { children }: Props = $props();
+	// Props
+	interface Props {
+		children?: import('svelte').Snippet;
+	}
+	const { children }: Props = $props();
 
-// ============================================================================
-// State Management
-// ============================================================================
+	// ============================================================================
+	// State Management
+	// ============================================================================
 
-let currentLocale = $state(getLocale());
-let isMounted = $state(false);
+	let currentLocale = $state(getLocale());
+	let isMounted = $state(false);
 
-// Navigation-aware toast handling
-beforeNavigate(() => toast.handleBeforeNavigate());
-afterNavigate(() => toast.handleAfterNavigate());
+	// Navigation-aware toast handling
+	beforeNavigate(() => toast.handleBeforeNavigate());
+	afterNavigate(() => toast.handleAfterNavigate());
 
-// ============================================================================
-// Initialization
-// ============================================================================
+	// ============================================================================
+	// Initialization
+	// ============================================================================
 
-import { setContentStructure } from "@src/stores/collection-store.svelte";
-import { initializeContent } from "@src/content";
+	import { setContentStructure } from '@src/stores/collection-store.svelte';
 
-// Initialize public environment settings from server data
-// Note: Only access page.data after mount to avoid hydration issues
-if (browser) {
-	globalLoadingStore.startLoading(loadingOperations.initialization);
-}
-
-$effect(() => {
-	if (browser && page.data) {
-		untrack(() => {
+	// Initialize public environment settings from server data
+	// Note: Only access page.data after mount to avoid hydration issues
+	$effect(() => {
+		if (browser && page.data) {
 			if (page.data.settings) {
 				initPublicEnv(page.data.settings);
 			}
 			if (page.data.navigationStructure) {
 				setContentStructure(page.data.navigationStructure);
-				// Initialize the modern content system with hydration data
-				initializeContent(page.data as any);
-				// Mark initialization as finished successfully here
-				globalLoadingStore.stopLoading(loadingOperations.initialization);
-			} else if (page.data.user === null) {
-				// If no user and no structure, we might be on a setup/login page
-				// Clear initialization to allow the page to render
-				globalLoadingStore.stopLoading(loadingOperations.initialization);
 			}
-		});
-	}
-});
-
-// ============================================================================
-// Mount Lifecycle
-// ============================================================================
-
-onMount(() => {
-	console.log("[RootLayout] Mounting in", browser ? "browser" : "server");
-
-	// URL is the source of truth on initial load
-	const urlLocale = getLocale();
-	if (
-		urlLocale &&
-		availableLocales.includes(urlLocale as any) &&
-		app.systemLanguage !== urlLocale
-	) {
-		console.log(
-			`[RootLayout] Aligning store (${app.systemLanguage}) to URL (${urlLocale})`,
-		);
-		app.systemLanguage = urlLocale as any;
-		currentLocale = urlLocale;
-	}
-
-	// Initialize dark mode
-	initializeDarkMode();
-
-	// Initialize toast navigation handlers (must be called from onMount)
-	toast.init();
-
-	// Initialize WebMCP (Client-side AI Tools)
-	if (browser) {
-		// Tiny delay to ensure polyfill overrides are settled
-		setTimeout(() => {
-			initWebMCP().catch(console.error);
-		}, 100);
-	}
-
-	isMounted = true;
-
-	// Hide cold-start splash screen after hydration
-	if (browser) {
-		const splash = document.getElementById("svelty-splash");
-		if (splash) {
-			// 🚀 OPTIMIZATION: Remove loading class to restore theme background
-			document.documentElement.classList.remove("svelty-loading");
-
-			// Start fade-out
-			splash.style.opacity = "0";
-			splash.style.visibility = "hidden";
-
-			// Clean up DOM after transition
-			setTimeout(() => {
-				splash.remove();
-			}, 150);
 		}
-	}
-});
+	});
 
-/**
- * Reactive Flash Message Detection
- * Watches for URL changes and triggers toast's flash message processor.
- */
-$effect(() => {
-	if (!(browser && isMounted)) {
-		return;
-	}
+	// ============================================================================
+	// Mount Lifecycle
+	// ============================================================================
 
-	// Depend on page.url to trigger this effect on every navigation
-	void page.url.pathname;
+	onMount(() => {
+		console.log('[RootLayout] Mounting in', browser ? 'browser' : 'server');
 
-	// Delegate to toast store
-	toast.checkFlash();
-});
+		// URL is the source of truth on initial load
+		const urlLocale = getLocale();
+		if (urlLocale && availableLocales.includes(urlLocale as any) && app.systemLanguage !== urlLocale) {
+			console.log(`[RootLayout] Aligning store (${app.systemLanguage}) to URL (${urlLocale})`);
+			app.systemLanguage = urlLocale as any;
+			currentLocale = urlLocale;
+		}
 
-// ============================================================================
-// Reactive Locale Syncing
-// ============================================================================
+		// Initialize dark mode
+		initializeDarkMode();
 
-$effect(() => {
-	// Guard: Only sync after mount
-	if (!isMounted) {
-		return;
-	}
+		// Initialize toast navigation handlers (must be called from onMount)
+		toast.init();
 
-	const desired = app.systemLanguage;
-	const current = untrack(() => currentLocale);
+		// Initialize WebMCP (Client-side AI Tools)
+		if (browser) {
+			// Tiny delay to ensure polyfill overrides are settled
+			setTimeout(() => {
+				initWebMCP().catch(console.error);
+			}, 100);
+		}
 
-	// Only update if there's an actual change
-	if (
-		desired &&
-		availableLocales.includes(desired as any) &&
-		current !== desired
-	) {
-		console.log("[RootLayout] Store changed, updating locale:", desired);
+		isMounted = true;
+	});
 
-		// Update Paraglide locale (handles routing internally)
-		setLocale(desired as any, { reload: false });
-		currentLocale = desired;
-	}
-});
+	/**
+	 * Reactive Flash Message Detection
+	 * Watches for URL changes and triggers toast's flash message processor.
+	 */
+	$effect(() => {
+		if (!(browser && isMounted)) {
+			return;
+		}
 
-// ============================================================================
-// Theme Auto-Refresh
-// ============================================================================
+		// Depend on page.url to trigger this effect on every navigation
+		void page.url.pathname;
 
-$effect(() => {
-	if (!(themeStore.autoRefreshEnabled && browser)) {
-		return;
-	}
+		// Delegate to toast store
+		toast.checkFlash();
+	});
 
-	const interval = 30 * 60 * 1000; // 30 minutes
-	const intervalId = setInterval(() => {
-		initializeThemeStore().catch(console.error);
-	}, interval);
+	// ============================================================================
+	// Reactive Locale Syncing
+	// ============================================================================
 
-	return () => clearInterval(intervalId);
-});
+	$effect(() => {
+		// Guard: Only sync after mount
+		if (!isMounted) {
+			return;
+		}
 
-// ============================================================================
-// Derived State
-// ============================================================================
+		const desired = app.systemLanguage;
+		const current = untrack(() => currentLocale);
 
-// Get the site name from publicEnv store (safer for SSR/CSR transitions)
-const siteName = $derived(publicEnv?.SITE_NAME || "SveltyCMS");
+		// Only update if there's an actual change
+		if (desired && availableLocales.includes(desired as any) && current !== desired) {
+			console.log('[RootLayout] Store changed, updating locale:', desired);
 
-// Global Keyboard Shortcuts
-onMount(() => {
-	if (!browser) {
-		return;
-	}
+			// Update Paraglide locale (handles routing internally)
+			setLocale(desired as any, { reload: false });
+			currentLocale = desired;
+		}
+	});
 
-	const controller = new AbortController();
+	// ============================================================================
+	// Theme Auto-Refresh
+	// ============================================================================
 
-	(async () => {
-		try {
-			const ACCESSIBILITY_HELP = (
-				await import("@components/system/accessibility-help.svelte")
-			).default;
-			const { modalState } = await import("@utils/modal-state.svelte");
+	$effect(() => {
+		if (!(themeStore.autoRefreshEnabled && browser)) {
+			return;
+		}
 
-			if (controller.signal.aborted) {
-				return;
-			}
+		const interval = 30 * 60 * 1000; // 30 minutes
+		const intervalId = setInterval(() => {
+			initializeThemeStore().catch(console.error);
+		}, interval);
 
-			function handleGlobalKeydown(e: KeyboardEvent) {
-				// '?' key (Shift + /) to open accessibility help
-				if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-					// Avoid triggering if user is typing in an input/textarea
-					const target = e.target as HTMLElement;
-					if (
-						target.tagName === "INPUT" ||
-						target.tagName === "TEXTAREA" ||
-						target.isContentEditable
-					) {
-						return;
+		return () => clearInterval(intervalId);
+	});
+
+	// ============================================================================
+	// Derived State
+	// ============================================================================
+
+	// Get the site name from publicEnv store (safer for SSR/CSR transitions)
+	const siteName = $derived(publicEnv?.SITE_NAME || 'SveltyCMS');
+
+	// Global Keyboard Shortcuts
+	onMount(() => {
+		if (!browser) {
+			return;
+		}
+
+		const controller = new AbortController();
+
+		(async () => {
+			try {
+				const ACCESSIBILITY_HELP = (await import('@components/system/accessibility-help.svelte')).default;
+				const { modalState } = await import('@utils/modal-state.svelte');
+
+				if (controller.signal.aborted) {
+					return;
+				}
+
+				function handleGlobalKeydown(e: KeyboardEvent) {
+					// '?' key (Shift + /) to open accessibility help
+					if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+						// Avoid triggering if user is typing in an input/textarea
+						const target = e.target as HTMLElement;
+						if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+							return;
+						}
+
+						e.preventDefault();
+						modalState.trigger(ACCESSIBILITY_HELP, {
+							ariaLabel: 'Accessibility Help'
+						});
 					}
 
-					e.preventDefault();
-					modalState.trigger(ACCESSIBILITY_HELP, {
-						ariaLabel: "Accessibility Help",
-					});
-				}
-
-				// 'Alt + T' to toggle theme
-				if (e.altKey && e.key.toLowerCase() === "t") {
-					e.preventDefault();
-					// Based on themeStore.svelte.ts, the function is toggleDarkMode
-					import("@src/stores/theme-store.svelte").then(
-						({ toggleDarkMode }) => {
+					// 'Alt + T' to toggle theme
+					if (e.altKey && e.key.toLowerCase() === 't') {
+						e.preventDefault();
+						// Based on themeStore.svelte.ts, the function is toggleDarkMode
+						import('@src/stores/theme-store.svelte').then(({ toggleDarkMode }) => {
 							toggleDarkMode();
-						},
-					);
+						});
+					}
 				}
+
+				window.addEventListener('keydown', handleGlobalKeydown);
+				controller.signal.addEventListener('abort', () => {
+					window.removeEventListener('keydown', handleGlobalKeydown);
+				});
+			} catch (err) {
+				console.error('Failed to setup global keyboard shortcuts:', err);
 			}
+		})();
 
-			window.addEventListener("keydown", handleGlobalKeydown);
-			controller.signal.addEventListener("abort", () => {
-				window.removeEventListener("keydown", handleGlobalKeydown);
-			});
-		} catch (err) {
-			console.error("Failed to setup global keyboard shortcuts:", err);
-		}
-	})();
-
-	return () => controller.abort();
-});
+		return () => controller.abort();
+	});
 </script>
 
 <svelte:head><title>{siteName}</title></svelte:head>

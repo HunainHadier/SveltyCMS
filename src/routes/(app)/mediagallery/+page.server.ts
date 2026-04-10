@@ -13,489 +13,495 @@
  * server-side logic for handling file uploads.
  */
 
-import type { DatabaseId } from "@root/src/content/types";
+import type { DatabaseId } from '@root/src/content/types';
 // Utils
-import type { MediaItem, SystemVirtualFolder } from "@root/src/databases/db-interface";
-import type { MediaAccess } from "@root/src/utils/media/media-models";
+import type { MediaItem, SystemVirtualFolder } from '@root/src/databases/db-interface';
+import type { MediaAccess } from '@root/src/utils/media/media-models';
 // Auth
-import { dbAdapter } from "@src/databases/db";
-import { MediaService } from "@src/utils/media/media-service.server";
-import { error, redirect } from "@sveltejs/kit";
+import { dbAdapter } from '@src/databases/db';
+import { MediaService } from '@src/utils/media/media-service.server';
+import { error, redirect } from '@sveltejs/kit';
 // System Logger
-import { type LoggableValue, logger } from "@utils/logger.server";
-import { getImageSizes, moveMediaToTrash } from "@utils/media/media-storage.server";
-import type { Actions, PageServerLoad } from "./$types";
-
-interface StackItem {
-  key: string;
-  parent: Record<string, unknown> | unknown[] | null;
-  value: unknown;
-}
+import { type LoggableValue, logger } from '@utils/logger.server';
+import { getImageSizes, moveMediaToTrash } from '@utils/media/media-storage.server';
+import type { Actions, PageServerLoad } from './$types';
 
 function convertIdToString(obj: unknown): unknown {
-  const stack: StackItem[] = [{ parent: null, key: "", value: obj }];
-  const seen = new WeakSet();
-  const root: unknown = {};
+	const seen = new WeakMap<object, unknown>();
 
-  while (stack.length) {
-    const { parent, key, value } = stack.pop()!;
+	const walk = (value: unknown): unknown => {
+		if (value === null || typeof value !== 'object') {
+			return value;
+		}
 
-    // If value is not an object, assign directly
-    if (value === null || typeof value !== "object") {
-      if (parent) {
-        (parent as Record<string, unknown>)[key] = value;
-      }
-      continue;
-    }
+		if (Buffer.isBuffer(value)) {
+			return value.toString('hex');
+		}
 
-    // Handle circular references
-    if (seen.has(value)) {
-      if (parent) {
-        (parent as Record<string, unknown>)[key] = value;
-      }
-      continue;
-    }
-    seen.add(value);
+		if (seen.has(value as object)) {
+			return seen.get(value as object);
+		}
 
-    // Initialize object
-    const result: Record<string, unknown> = {};
-    if (parent) {
-      (parent as Record<string, unknown>)[key] = result;
-    }
+		if (Array.isArray(value)) {
+			const arrayResult: unknown[] = [];
+			seen.set(value, arrayResult);
+			for (const item of value) {
+				arrayResult.push(walk(item));
+			}
+			return arrayResult;
+		}
 
-    // Process each key/value pair
-    for (const k in value as Record<string, unknown>) {
-      if (!Object.hasOwn(value as Record<string, unknown>, k)) {
-        continue;
-      }
-      const val = (value as Record<string, unknown>)[k];
-      if (val === null) {
-        result[k] = null;
-      } else if (k === "_id" || k === "parent") {
-        result[k] = val?.toString() || null;
-        // Convert _id or parent to string
-      } else if (Buffer.isBuffer(val)) {
-        result[k] = val.toString("hex"); // Convert Buffer to hex string
-      } else if (typeof val === "object") {
-        // Add object to the stack for further processing
-        stack.push({ parent: result, key: k, value: val });
-      } else {
-        result[k] = val; // Assign primitive values
-      }
-    }
-  }
+		const result: Record<string, unknown> = {};
+		seen.set(value as object, result);
 
-  return root;
+		for (const [key, rawVal] of Object.entries(value as Record<string, unknown>)) {
+			if (rawVal === null) {
+				result[key] = null;
+				continue;
+			}
+
+			if (key === '_id' || key === 'parent' || key === 'parentId' || key === 'tenantId' || key === 'folderId') {
+				result[key] = rawVal?.toString?.() ?? null;
+				continue;
+			}
+
+			result[key] = walk(rawVal);
+		}
+
+		return result;
+	};
+
+	return walk(obj);
 }
 
 export const load: PageServerLoad = async ({ locals, url }) => {
-  // Add url parameter
-  if (!dbAdapter) {
-    logger.error("Database adapter is not initialized");
-    throw error(500, "Internal Server Error");
-  }
+	// Add url parameter
+	if (!dbAdapter) {
+		logger.error('Database adapter is not initialized');
+		throw error(500, 'Internal Server Error');
+	}
 
-  try {
-    // User is already validated in hooks.server.ts
-    const { user, isAdmin, roles: tenantRoles } = locals;
-    if (!user) {
-      throw redirect(302, "/login");
-    }
+	try {
+		// User is already validated in hooks.server.ts
+		const { user, isAdmin, roles: tenantRoles, tenantId } = locals;
+		if (!user) {
+			throw redirect(302, '/login');
+		}
+		const resolvedTenantId = tenantId ?? (user as { tenantId?: string | null }).tenantId ?? 'default';
 
-    // Check if user has permission to access media gallery
-    const hasMediaPermission =
-      isAdmin ||
-      Object.values(tenantRoles).some(
-        (role) =>
-          ((role as { permissions?: string[] }).permissions || []).includes("media:read") ||
-          ((role as { permissions?: string[] }).permissions || []).includes("media:write"),
-      );
+		// Check if user has permission to access media gallery
+		const hasMediaPermission =
+			isAdmin ||
+			Object.values(tenantRoles).some(
+				(role) =>
+					((role as { permissions?: string[] }).permissions || []).includes('media:read') ||
+					((role as { permissions?: string[] }).permissions || []).includes('media:write')
+			);
 
-    if (!hasMediaPermission) {
-      logger.warn(`User ${user._id} does not have permission to access media gallery`);
-      throw error(403, "Insufficient permissions to access media gallery");
-    }
+		if (!hasMediaPermission) {
+			logger.warn(`User ${user._id} does not have permission to access media gallery`);
+			throw error(403, 'Insufficient permissions to access media gallery');
+		}
 
-    const folderId = url.searchParams.get("folderId"); // Get folderId from URL
-    const recursive = url.searchParams.get("recursive") === "true";
-    logger.info(
-      `Loading media gallery for folderId: ${folderId || "root"} (recursive: ${recursive})`,
-    );
+		const folderId = url.searchParams.get('folderId'); // Get folderId from URL
+		const recursive = url.searchParams.get('recursive') === 'true';
+		logger.info(`Loading media gallery for folderId: ${folderId || 'root'} (recursive: ${recursive})`, {
+			tenantId: resolvedTenantId
+		});
 
-    // Fetch all virtual folders first to find the current one
-    const allVirtualFoldersResult = await dbAdapter.system.virtualFolder.getAll();
+		// Fetch all virtual folders first to find the current one
+		const allVirtualFoldersResult = await dbAdapter.system.virtualFolder.getAll();
 
-    if (!allVirtualFoldersResult.success) {
-      logger.error("Failed to fetch virtual folders", allVirtualFoldersResult.error);
-      throw error(500, "Failed to fetch virtual folders");
-    }
+		if (!allVirtualFoldersResult.success) {
+			logger.error('Failed to fetch virtual folders', allVirtualFoldersResult.error);
+			throw error(500, 'Failed to fetch virtual folders');
+		}
 
-    // Ensure data is an array
-    const virtualFoldersData = Array.isArray(allVirtualFoldersResult.data)
-      ? allVirtualFoldersResult.data
-      : [];
+		// Ensure data is an array
+		const virtualFoldersData = Array.isArray(allVirtualFoldersResult.data) ? allVirtualFoldersResult.data : [];
 
-    const serializedVirtualFolders = virtualFoldersData.map((folder) =>
-      convertIdToString(folder as unknown),
-    );
+		const serializedVirtualFolders = virtualFoldersData.map((folder) => convertIdToString(folder as unknown));
 
-    // Determine current folder
-    const currentFolder = folderId
-      ? serializedVirtualFolders.find((f) => (f as Record<string, unknown>)._id === folderId) ||
-        null
-      : null;
-    logger.trace("Current folder determined:", currentFolder);
+		// Determine current folder
+		const currentFolder = folderId ? serializedVirtualFolders.find((f) => (f as Record<string, unknown>)._id === folderId) || null : null;
+		logger.trace('Current folder determined:', currentFolder);
 
-    // Use db-agnostic adapter method to fetch media
-    const mediaResult = await dbAdapter.media.files.getByFolder(
-      folderId as DatabaseId | undefined,
-      {
-        pageSize: 100,
-        page: 1,
-        sortField: "updatedAt",
-        sortDirection: "desc",
-        user, // Pass user for ownership filtering
-      },
-      recursive,
-    );
+		// Use db-agnostic adapter method to fetch media
+		const mediaResult = await dbAdapter.media.files.getByFolder(
+			(folderId ? (folderId as DatabaseId) : undefined),
+			{
+				pageSize: 100,
+				page: 1,
+				sortField: 'updatedAt',
+				sortDirection: 'desc',
+				user // Pass user for ownership filtering
+			},
+			recursive,
+			resolvedTenantId
+		);
 
-    const allMediaResults: Record<string, unknown>[] =
-      mediaResult.success && mediaResult.data
-        ? (mediaResult.data.items as unknown as Record<string, unknown>[])
-        : [];
+		const allMediaResults: Record<string, unknown>[] =
+			mediaResult.success && mediaResult.data ? (mediaResult.data.items as unknown as Record<string, unknown>[]) : [];
 
-    logger.info(`Fetched ${allMediaResults.length} media items for folder ${folderId || "root"}`);
+		logger.info(`Fetched ${allMediaResults.length} media items for folder ${folderId || 'root'}`);
 
-    if (allMediaResults.length === 0) {
-      logger.info("No media items found");
-    }
+		if (allMediaResults.length === 0) {
+			logger.info('No media items found');
+		}
 
-    // Process and flatten media results - Filter and validate media items before processing
-    const processedMedia = allMediaResults
-      .filter((item) => {
-        if (!item) {
-          return false;
-        }
-        const isValid =
-          item.hash &&
-          item.filename &&
-          item.mimeType &&
-          typeof item.hash === "string" &&
-          typeof item.filename === "string" &&
-          typeof item.mimeType === "string";
+		// Process and flatten media results - Filter and validate media items before processing
+		const processedMedia = allMediaResults
+			.filter((item) => {
+				if (!item) {
+					return false;
+				}
+				const isValid =
+					item.hash &&
+					item.filename &&
+					item.mimeType &&
+					typeof item.hash === 'string' &&
+					typeof item.filename === 'string' &&
+					typeof item.mimeType === 'string';
 
-        if (!isValid) {
-          logger.warn("Skipping invalid media item", {
-            item,
-            reason: "Missing required fields or invalid types",
-          });
-        }
-        return isValid;
-      })
-      .map((item) => {
-        try {
-          const mediaItem = item as unknown as MediaItem;
+				if (!isValid) {
+					logger.warn('Skipping invalid media item', {
+						item,
+						reason: 'Missing required fields or invalid types'
+					});
+				}
+				return isValid;
+			})
+			.map((item) => {
+				try {
+					const mediaItem = item as unknown as MediaItem;
 
-          // Derive public URL from stored path
-          const storedPath = mediaItem.path ?? "";
-          const publicUrl = storedPath.startsWith("/files/")
-            ? storedPath
-            : storedPath.startsWith("http")
-              ? storedPath
-              : `/files/${storedPath}`;
+					// Derive public URL from stored path
+					const storedPath = mediaItem.path ?? '';
+					const publicUrl = storedPath.startsWith('/files/') ? storedPath : storedPath.startsWith('http') ? storedPath : `/files/${storedPath}`;
 
-          // Use DB-stored thumbnails directly (already has correct URLs from upload)
-          const thumbnails = (mediaItem.thumbnails ?? {}) as Record<string, { url: string }>;
-          const thumbnailEntry = thumbnails.thumbnail ?? thumbnails.sm ?? null;
+					// Use DB-stored thumbnails directly (already has correct URLs from upload)
+					const thumbnails = (mediaItem.thumbnails ?? {}) as Record<string, { url: string }>;
+					const thumbnailEntry = thumbnails.thumbnail ?? thumbnails.sm ?? null;
 
-          return {
-            ...mediaItem,
-            type: mediaItem.mimeType.split("/")[0],
-            path: mediaItem.path ?? "global",
-            name: mediaItem.filename ?? "unnamed-media",
-            url: publicUrl,
-            thumbnail: thumbnailEntry ? { url: thumbnailEntry.url } : { url: publicUrl },
-            thumbnails,
-            width: (mediaItem as any).width ?? (mediaItem.metadata as any)?.advancedMetadata?.width,
-            height:
-              (mediaItem as any).height ?? (mediaItem.metadata as any)?.advancedMetadata?.height,
-          };
-        } catch (err) {
-          logger.error("Error processing media item", {
-            item,
-            error: err instanceof Error ? err.message : String(err),
-          });
-          return null;
-        }
-      })
-      .filter((item): item is NonNullable<typeof item> => item !== null);
+					return {
+						...mediaItem,
+						type: mediaItem.mimeType.split('/')[0],
+						path: mediaItem.path ?? 'global',
+						name: mediaItem.filename ?? 'unnamed-media',
+						url: publicUrl,
+						thumbnail: thumbnailEntry ? { url: thumbnailEntry.url } : { url: publicUrl },
+						thumbnails,
+						width: (mediaItem as any).width ?? (mediaItem.metadata as any)?.advancedMetadata?.width,
+						height: (mediaItem as any).height ?? (mediaItem.metadata as any)?.advancedMetadata?.height
+					};
+				} catch (err) {
+					logger.error('Error processing media item', {
+						item,
+						error: err instanceof Error ? err.message : String(err)
+					});
+					return null;
+				}
+			})
+			.filter((item): item is NonNullable<typeof item> => item !== null);
 
-    logger.info(`Fetched ${processedMedia.length} media items for folder ${folderId || "root"}`);
-    logger.info(`Fetched ${serializedVirtualFolders.length} total virtual folders`);
+		logger.info(`Fetched ${processedMedia.length} media items for folder ${folderId || 'root'}`);
+		logger.info(`Fetched ${serializedVirtualFolders.length} total virtual folders`);
 
-    const returnData = {
-      user: {
-        // Ensure user data is serializable
-        role: user.role,
-        _id: user._id.toString(), // Convert user ID to string
-        avatar: user.avatar,
-      },
-      media: processedMedia, // Use the processed and filtered media
-      systemVirtualFolders: serializedVirtualFolders as SystemVirtualFolder[], // All folders for the VirtualFolders component
-      currentFolder: currentFolder as SystemVirtualFolder | null, // The specific folder object for the current view
-    };
+		const returnData = {
+			user: {
+				// Ensure user data is serializable
+				role: user.role,
+				_id: user._id.toString(), // Convert user ID to string
+				avatar: user.avatar
+			},
+			media: processedMedia, // Use the processed and filtered media
+			systemVirtualFolders: serializedVirtualFolders as SystemVirtualFolder[], // All folders for the VirtualFolders component
+			currentFolder: currentFolder as SystemVirtualFolder | null // The specific folder object for the current view
+		};
 
-    return returnData;
-  } catch (err) {
-    const message = `Error in media gallery load function: ${err instanceof Error ? err.message : String(err)}`;
-    logger.error(message);
-    throw error(500, message);
-  }
+		return returnData;
+	} catch (err) {
+		const message = `Error in media gallery load function: ${err instanceof Error ? err.message : String(err)}`;
+		logger.error(message);
+		throw error(500, message);
+	}
 };
 
 export const actions: Actions = {
-  // Upload action for file upload
-  upload: async ({ request, locals }) => {
-    if (!dbAdapter) {
-      logger.error("Database adapter is not initialized");
-      throw error(500, "Internal Server Error");
-    }
+	// Upload action for file upload
+	upload: async ({ request, locals }) => {
+		if (!dbAdapter) {
+			logger.error('Database adapter is not initialized');
+			throw error(500, 'Internal Server Error');
+		}
 
-    try {
-      const user = locals.user;
-      if (!user) {
-        logger.warn("No user found in locals during file upload");
-        throw redirect(302, "/login");
-      }
+		try {
+			const user = locals.user;
+			const tenantId = locals.tenantId ?? (user as { tenantId?: string | null }).tenantId ?? 'default';
+			if (!user) {
+				logger.warn('No user found in locals during file upload');
+				throw redirect(302, '/login');
+			}
 
-      const formData = await request.formData();
-      const files = formData.getAll("files");
-      const folder = (formData.get("folder") as string) || "global";
+			const formData = await request.formData();
+			const files = formData.getAll('files');
+			const folder = (formData.get('folder') as string) || 'global';
+			const folderId = (formData.get('folderId') as string) || null;
 
-      const mediaService = new MediaService(dbAdapter);
+			logger.info('Media gallery upload request received', {
+				userId: user._id.toString(),
+				tenantId: tenantId || 'global',
+				folder,
+				folderId,
+				fileCount: files.length
+			});
 
-      const access: MediaAccess = "public"; // or 'private'/'protected' based on your needs
+			const mediaService = new MediaService(dbAdapter);
 
-      for (const file of files) {
-        if (file instanceof File) {
-          try {
-            // Use MediaService.saveMedia which handles all media types
-            await mediaService.saveMedia(file, user._id as any, access, folder as any);
-            logger.info(`File uploaded successfully to ${folder}: ${file.name}`);
-          } catch (fileError) {
-            const errorMessage = fileError instanceof Error ? fileError.message : String(fileError);
-            if (errorMessage.includes("duplicate")) {
-              logger.warn(`A file with name "${file.name}" already exists`);
-              throw new Error(`A file with name "${file.name}" already exists`);
-            }
-            throw new Error(errorMessage);
-          }
-        }
-      }
+			const access: MediaAccess = 'public'; // or 'private'/'protected' based on your needs
 
-      return { success: true };
-    } catch (err) {
-      let userMessage = "Error uploading file";
-      if (err instanceof Error) {
-        if (err.message.includes("duplicate")) {
-          userMessage = err.message;
-        } else if (err.message.includes("invalid file type")) {
-          userMessage = "Unsupported file type";
-        } else {
-          userMessage = err.message;
-        }
-      }
-      logger.error(`Error during file upload: ${err instanceof Error ? err.message : String(err)}`);
-      throw error(400, userMessage);
-    }
-  },
+			for (const file of files) {
+				if (file instanceof File) {
+					try {
+						// Use MediaService.saveMedia which handles all media types
+						const resolvedFolderId = folderId ? (folderId as DatabaseId) : undefined;
+						const savedMedia = await mediaService.saveMedia(file, user._id.toString(), access, folder, tenantId, undefined, undefined, resolvedFolderId);
+						logger.info('Media gallery upload saved', {
+							fileName: file.name,
+							savedId: savedMedia._id,
+							savedFolderId: savedMedia.folderId || null,
+							savedTenantId: (savedMedia as { tenantId?: string | null }).tenantId || tenantId || null
+						});
+						logger.info(`File uploaded successfully to ${folder}: ${file.name}`);
+					} catch (fileError) {
+						const errorMessage = fileError instanceof Error ? fileError.message : String(fileError);
+						if (errorMessage.includes('duplicate')) {
+							logger.warn(`A file with name "${file.name}" already exists`);
+							throw new Error(`A file with name "${file.name}" already exists`);
+						}
+						throw new Error(errorMessage);
+					}
+				}
+			}
 
-  // Action to delete a media file
-  deleteMedia: async ({ request }) => {
-    try {
-      const formData = await request.formData();
-      const imageDataStr = formData.get("imageData");
+			return { success: true };
+		} catch (err) {
+			let userMessage = 'Error uploading file';
+			if (err instanceof Error) {
+				if (err.message.includes('duplicate')) {
+					userMessage = err.message;
+				} else if (err.message.includes('invalid file type')) {
+					userMessage = 'Unsupported file type';
+				} else {
+					userMessage = err.message;
+				}
+			}
+			logger.error(`Error during file upload: ${err instanceof Error ? err.message : String(err)}`);
+			throw error(400, userMessage);
+		}
+	},
 
-      logger.info("Delete request received, imageDataStr:", imageDataStr);
+	// Action to delete a media file
+	deleteMedia: async ({ request, locals }) => {
+		try {
+			const formData = await request.formData();
+			const imageDataStr = formData.get('imageData');
 
-      if (!imageDataStr || typeof imageDataStr !== "string") {
-        logger.error("Invalid image data received - not a string");
-        throw error(400, "Invalid image data received");
-      }
+			logger.info('Delete request received, imageDataStr:', imageDataStr);
 
-      const image = JSON.parse(imageDataStr);
-      logger.warn("Parsed image data:", image);
-      logger.trace("Received delete request for image:", image);
+			if (!imageDataStr || typeof imageDataStr !== 'string') {
+				logger.error('Invalid image data received - not a string');
+				throw error(400, 'Invalid image data received');
+			}
 
-      if (!image?._id) {
-        logger.error("Invalid image data received - no _id");
-        throw error(400, "Invalid image data received");
-      }
+			const image = JSON.parse(imageDataStr);
+			logger.warn('Parsed image data:', image);
+			logger.trace('Received delete request for image:', image);
 
-      if (!dbAdapter) {
-        logger.error("Database adapter is not initialized.");
-        throw error(500, "Internal Server Error");
-      }
+			if (!image?._id) {
+				logger.error('Invalid image data received - no _id');
+				throw error(400, 'Invalid image data received');
+			}
 
-      // Move files to trash before deleting from database
-      // FIX: Explicitly delete from ALL size folders to ensure complete cleanup
-      try {
-        const sanitizePath = (p: string) => {
-          if (!p) {
-            return "";
-          }
-          let clean = p;
-          // Remove web prefixes
-          clean = clean.replace(/^\/files\//, "").replace(/^files\//, "");
-          // Remove storage root prefix if present
-          clean = clean.replace(/^mediaFolder\//, "");
-          // Ensure no leading slashes
-          return clean.replace(/^\/+/, "");
-        };
+			if (!dbAdapter) {
+				logger.error('Database adapter is not initialized.');
+				throw error(500, 'Internal Server Error');
+			}
 
-        // Extract base path and filename from the stored path
-        // Path format: "global/original/filename-hash.ext"
-        const targetPath = image.path || image.url;
-        if (targetPath) {
-          const cleanPath = sanitizePath(targetPath);
-          // Parse the path to extract components
-          const pathParts = cleanPath.split("/");
+			// Move files to trash before deleting from database
+			// FIX: Explicitly delete from ALL size folders to ensure complete cleanup
+			try {
+				const sanitizePath = (p: string) => {
+					if (!p) {
+						return '';
+					}
+					let clean = p;
+					// Remove web prefixes
+					clean = clean.replace(/^\/files\//, '').replace(/^files\//, '');
+					// Remove storage root prefix if present
+					clean = clean.replace(/^mediaFolder\//, '');
+					// Ensure no leading slashes
+					return clean.replace(/^\/+/, '');
+				};
 
-          if (pathParts.length >= 3) {
-            // Format: basePath/sizeFolder/filename
-            const basePath = pathParts[0]; // e.g., "global"
-            const fileName = pathParts.at(-1); // e.g., "image-hash.ext"
+				// Extract base path and filename from the stored path
+				// Path format: "global/original/filename-hash.ext"
+				const targetPath = image.path || image.url;
+				if (targetPath) {
+					const cleanPath = sanitizePath(targetPath);
+					// Parse the path to extract components
+					const pathParts = cleanPath.split('/');
 
-            // Get configured sizes dynamically + ensure standard folders
-            const configuredSizes = getImageSizes();
-            const standardFolders = ["original", "thumbnail"];
-            const dynamicFolders = Object.keys(configuredSizes);
-            const allSizes = [...new Set([...standardFolders, ...dynamicFolders])];
+					if (pathParts.length >= 3) {
+						// Format: basePath/sizeFolder/filename
+						const basePath = pathParts[0]; // e.g., "global"
+						const fileName = pathParts.at(-1); // e.g., "image-hash.ext"
 
-            logger.info(
-              `Deleting all variants for file: ${fileName} in ${basePath} - Sizes: ${allSizes.join(", ")}`,
-            );
+						// Get configured sizes dynamically + ensure standard folders
+						const configuredSizes = getImageSizes();
+						const standardFolders = ['original', 'thumbnail'];
+						const dynamicFolders = Object.keys(configuredSizes);
+						const allSizes = [...new Set([...standardFolders, ...dynamicFolders])];
 
-            for (const size of allSizes) {
-              const sizePath = `${basePath}/${size}/${fileName}`;
-              try {
-                await moveMediaToTrash(sizePath);
-                logger.info(`Deleted ${size} variant:`, sizePath);
-              } catch {
-                // File might not exist in this size folder - that's OK
-                logger.debug(`No ${size} variant found (or already deleted):`, sizePath);
-              }
-            }
-          } else {
-            // Fallback: just try to delete the exact path
-            await moveMediaToTrash(cleanPath);
-            logger.info("File moved to trash (fallback):", cleanPath);
-          }
-        } else {
-          logger.warn("No path or url found for file deletion:", image._id);
-        }
+						logger.info(`Deleting all variants for file: ${fileName} in ${basePath} - Sizes: ${allSizes.join(', ')}`);
 
-        // Also delete any thumbnails explicitly listed (for backwards compatibility)
-        if (image.thumbnails) {
-          for (const size in image.thumbnails) {
-            if (!Object.hasOwn(image.thumbnails, size)) {
-              continue;
-            }
-            if (image.thumbnails[size]?.url) {
-              const cleanThumbUrl = sanitizePath(image.thumbnails[size].url);
-              try {
-                await moveMediaToTrash(cleanThumbUrl);
-                logger.debug("Additional thumbnail cleaned up:", cleanThumbUrl);
-              } catch {
-                // Already deleted above or doesn't exist
-              }
-            }
-          }
-        }
-      } catch (trashError) {
-        logger.error("Error moving files to trash:", trashError);
-        // Continue with database deletion even if trash move fails
-      }
+						for (const size of allSizes) {
+							const sizePath = `${basePath}/${size}/${fileName}`;
+							try {
+								await moveMediaToTrash(sizePath);
+								logger.info(`Deleted ${size} variant:`, sizePath);
+							} catch (_sizeErr) {
+								// File might not exist in this size folder - that's OK
+								logger.debug(`No ${size} variant found (or already deleted):`, sizePath);
+							}
+						}
+					} else {
+						// Fallback: just try to delete the exact path
+						await moveMediaToTrash(cleanPath);
+						logger.info('File moved to trash (fallback):', cleanPath);
+					}
+				} else {
+					logger.warn('No path or url found for file deletion:', image._id);
+				}
 
-      // Use db-agnostic media adapter for deletion
-      logger.info(`Deleting media item: ${image._id}`);
+				// Also delete any thumbnails explicitly listed (for backwards compatibility)
+				if (image.thumbnails) {
+					for (const size in image.thumbnails) {
+						if (!Object.hasOwn(image.thumbnails, size)) {
+							continue;
+						}
+						if (image.thumbnails[size]?.url) {
+							const cleanThumbUrl = sanitizePath(image.thumbnails[size].url);
+							try {
+								await moveMediaToTrash(cleanThumbUrl);
+								logger.debug('Additional thumbnail cleaned up:', cleanThumbUrl);
+							} catch {
+								// Already deleted above or doesn't exist
+							}
+						}
+					}
+				}
+			} catch (trashError) {
+				logger.error('Error moving files to trash:', trashError);
+				// Continue with database deletion even if trash move fails
+			}
 
-      const result = await dbAdapter.media.files.delete(image._id.toString());
+			// Use db-agnostic media adapter for deletion
+			logger.info(`Deleting media item: ${image._id}`);
 
-      if (result.success) {
-        logger.info("Media item deleted successfully");
-        // TODO: Add back invalidation when upgrading SvelteKit
-        return { success: true }; // Return true on success
-      }
-      logger.error("Failed to delete image from database:", result);
-      throw error(500, result.message || "Failed to delete image");
-    } catch (err) {
-      logger.error("Error in deleteMedia action:", err as LoggableValue);
-      throw error(500, err instanceof Error ? err.message : "Internal Server Error");
-    }
-  },
+			let result;
+			try {
+				result = await dbAdapter.media.files.delete(image._id.toString());
+			} catch (dbError: any) {
+				logger.error('Database delete error:', dbError);
+				// Try deleteMany as fallback for multi-tenant adapters
+				try {
+					result = await dbAdapter.media.files.deleteMany([image._id.toString()]);
+					if (result.success) {
+						logger.info('Media item deleted via deleteMany fallback');
+						return { success: true };
+					}
+				} catch (fallbackError) {
+					logger.error('Fallback delete also failed:', fallbackError);
+				}
+				throw error(500, dbError instanceof Error ? dbError.message : 'Failed to delete image');
+			}
 
-  remoteUpload: async ({ request, locals }) => {
-    if (!dbAdapter) {
-      logger.error("Database adapter is not initialized");
-      throw error(500, "Internal Server Error");
-    }
+			if (result.success) {
+				logger.info('Media item deleted successfully');
+				// TODO: Add back invalidation when upgrading SvelteKit
+				return { success: true }; // Return true on success
+			}
+			logger.error('Failed to delete image from database:', result);
+			throw error(500, result.message || 'Failed to delete image');
+		} catch (err) {
+			logger.error('Error in deleteMedia action:', err as LoggableValue);
+			throw error(500, err instanceof Error ? err.message : 'Internal Server Error');
+		}
+	},
 
-    try {
-      const user = locals.user;
-      if (!user) {
-        logger.warn("No user found in locals during file upload");
-        throw redirect(302, "/login");
-      }
+	remoteUpload: async ({ request, locals }) => {
+		if (!dbAdapter) {
+			logger.error('Database adapter is not initialized');
+			throw error(500, 'Internal Server Error');
+		}
 
-      const formData = await request.formData();
-      const remoteUrls = JSON.parse(formData.get("remoteUrls") as string) as string[];
-      const folder = (formData.get("folder") as string) || "global";
+		try {
+			const user = locals.user;
+			if (!user) {
+				logger.warn('No user found in locals during file upload');
+				throw redirect(302, '/login');
+			}
+			const tenantId = locals.tenantId ?? (user as { tenantId?: string | null }).tenantId ?? 'default';
 
-      if (!(remoteUrls && Array.isArray(remoteUrls)) || remoteUrls.length === 0) {
-        throw new Error("No URLs provided");
-      }
+			const formData = await request.formData();
+			const remoteUrls = JSON.parse(formData.get('remoteUrls') as string) as string[];
+			const folder = (formData.get('folder') as string) || 'global';
+			const folderId = (formData.get('folderId') as string) || null;
 
-      const mediaService = new MediaService(dbAdapter);
-      const access: MediaAccess = "public"; // or 'private'/'protected' based on your needs
+			if (!(remoteUrls && Array.isArray(remoteUrls)) || remoteUrls.length === 0) {
+				throw new Error('No URLs provided');
+			}
 
-      for (const url of remoteUrls) {
-        try {
-          const response = await fetch(url);
-          if (!response.ok) {
-            logger.warn(`Failed to fetch remote URL: ${url}`);
-            continue;
-          }
-          const arrayBuffer = await response.arrayBuffer();
-          const buffer = Buffer.from(arrayBuffer);
-          const contentType = response.headers.get("content-type") || "application/octet-stream";
-          const filename = url.substring(url.lastIndexOf("/") + 1);
+			const mediaService = new MediaService(dbAdapter);
+			const access: MediaAccess = 'public'; // or 'private'/'protected' based on your needs
 
-          const file = new File([buffer], filename, { type: contentType });
+			for (const url of remoteUrls) {
+				try {
+					const response = await fetch(url);
+					if (!response.ok) {
+						logger.warn(`Failed to fetch remote URL: ${url}`);
+						continue;
+					}
+					const arrayBuffer = await response.arrayBuffer();
+					const buffer = Buffer.from(arrayBuffer);
+					const contentType = response.headers.get('content-type') || 'application/octet-stream';
+					const filename = url.substring(url.lastIndexOf('/') + 1);
 
-          // Use MediaService.saveMedia which handles all media types
-          await mediaService.saveMedia(file, user._id as any, access, folder as any);
-          logger.info(`Remote file uploaded successfully to ${folder}: ${file.name}`);
-        } catch (fileError) {
-          const errorMessage = fileError instanceof Error ? fileError.message : String(fileError);
-          if (errorMessage.includes("duplicate")) {
-            logger.warn(`A file from URL "${url}" already exists`);
-          } else {
-            logger.error(`Failed to upload file from ${url}: ${errorMessage}`);
-          }
-        }
-      }
+					const file = new File([buffer], filename, { type: contentType });
 
-      return { success: true };
-    } catch (err) {
-      let userMessage = "Error uploading file";
-      if (err instanceof Error) {
-        userMessage = err.message;
-      }
-      logger.error(
-        `Error during remote file upload: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      throw error(400, userMessage);
-    }
-  },
+					// Use MediaService.saveMedia which handles all media types
+					const resolvedFolderId = folderId ? (folderId as DatabaseId) : undefined;
+					await mediaService.saveMedia(file, user._id.toString(), access, folder, tenantId, undefined, undefined, resolvedFolderId);
+					logger.info(`Remote file uploaded successfully to ${folder}: ${file.name}`);
+				} catch (fileError) {
+					const errorMessage = fileError instanceof Error ? fileError.message : String(fileError);
+					if (errorMessage.includes('duplicate')) {
+						logger.warn(`A file from URL "${url}" already exists`);
+					} else {
+						logger.error(`Failed to upload file from ${url}: ${errorMessage}`);
+					}
+				}
+			}
+
+			return { success: true };
+		} catch (err) {
+			let userMessage = 'Error uploading file';
+			if (err instanceof Error) {
+				userMessage = err.message;
+			}
+			logger.error(`Error during remote file upload: ${err instanceof Error ? err.message : String(err)}`);
+			throw error(400, userMessage);
+		}
+	}
 };

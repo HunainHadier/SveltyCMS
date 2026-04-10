@@ -8,6 +8,31 @@
  * - Concurrency prevention
  * - Loading state management
  */
+import { beforeAll, beforeEach, describe, expect, it, mock } from 'bun:test';
+
+// Shim Svelte 5 Runes for Bun environment
+(globalThis as any).$state = (v: any) => v;
+(globalThis as any).$state.snapshot = (v: any) => v;
+(globalThis as any).$derived = (v: any) => v;
+(globalThis as any).$effect = (_v: any) => {};
+
+// Mock SvelteKit modules
+mock.module('$app/environment', () => ({
+	dev: true,
+	browser: false,
+	building: false,
+	version: 'test'
+}));
+
+mock.module('$app/navigation', () => ({
+	goto: mock(() => Promise.resolve())
+}));
+
+mock.module('$app/state', () => ({
+	page: {
+		url: new URL('http://localhost/test')
+	}
+}));
 
 let navigationManager: any;
 let mode: any;
@@ -15,47 +40,51 @@ let globalLoadingStore: any;
 let dataChangeStore: any;
 
 beforeAll(async () => {
-  // Rely on setup.ts for runes and modules
-  const NAV_MOD = await import("@src/utils/navigation-manager");
-  const COL_STORE = await import("@src/stores/collection-store.svelte");
-  const LOAD_STORE = await import("@src/stores/loading-store.svelte");
-  const STORE = await import("@src/stores/store.svelte");
+	const NavMod = await import('@src/utils/navigation-manager');
+	const ColStore = await import('@src/stores/collection-store.svelte');
+	const LoadStore = await import('@src/stores/loading-store.svelte');
+	const Store = await import('@src/stores/store.svelte');
 
-  navigationManager = NAV_MOD.navigationManager;
-  mode = COL_STORE.mode;
-  globalLoadingStore = LOAD_STORE.globalLoadingStore;
-  dataChangeStore = STORE.dataChangeStore;
+	navigationManager = NavMod.navigationManager;
+	mode = ColStore.mode;
+	globalLoadingStore = LoadStore.globalLoadingStore;
+	dataChangeStore = Store.dataChangeStore;
 });
 
-describe("NavigationManager", () => {
-  beforeEach(() => {
-    if (dataChangeStore) dataChangeStore.reset();
-  });
+// We need to spy on 'goto'.
+// We can re-mock the module for this test content if really needed,
+// but let's see if we can just test behavior.
+// To avoid SyntaxErrors, we'll NOT use mock.module here.
 
-  it("should navigate to list view and clear state", async () => {
-    // Setup
-    dataChangeStore.setHasChanges(true);
+describe('NavigationManager', () => {
+	beforeEach(() => {
+		if (dataChangeStore) dataChangeStore.reset();
+	});
 
-    // Execute
-    await navigationManager.navigateToList();
+	it('should navigate to list view and clear state', async () => {
+		// Setup
+		dataChangeStore.setHasChanges(true);
 
-    // Assertions
-    expect(dataChangeStore.hasChanges).toBe(false);
-    expect(mode.value).toBe("view");
-  });
+		// Execute
+		await navigationManager.navigateToList();
 
-  it("should prevent concurrent navigations", async () => {
-    const p1 = navigationManager.navigateToList();
-    const p2 = navigationManager.navigateToList();
+		// Assertions
+		expect(dataChangeStore.hasChanges).toBe(false);
+		expect(mode.value).toBe('view');
+	});
 
-    await Promise.all([p1, p2]);
-    // Behavior check
-    expect(dataChangeStore.hasChanges).toBe(false);
-  });
+	it('should prevent concurrent navigations', async () => {
+		const p1 = navigationManager.navigateToList();
+		const p2 = navigationManager.navigateToList();
 
-  it("should set loading state during navigation", async () => {
-    await navigationManager.navigateToList();
-    // It should be false after
-    expect(globalLoadingStore.isLoading).toBe(false);
-  });
+		await Promise.all([p1, p2]);
+		// Behavior check
+		expect(dataChangeStore.hasChanges).toBe(false);
+	});
+
+	it('should set loading state during navigation', async () => {
+		await navigationManager.navigateToList();
+		// It should be false after
+		expect(globalLoadingStore.isLoading).toBe(false);
+	});
 });
